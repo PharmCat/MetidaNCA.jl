@@ -172,14 +172,14 @@ include("refdicts.jl")
     MetidaNCA.pkplot!(ds[1]; ylims = (0, 250), yscale = :log10, legend = false)
 
     # ElimRange NCA PLOTS with ElimRange
-    kr =  MetidaNCA.ElimRange(kelstart = 4, kelend = 12, kelexcl = Int[5,6])
+    kr =  MetidaNCA.ElimRange(kelstart = 1.5, kelend = 10.0, kelexcl = [2.0, 2.5])
     MetidaNCA.setkelrange!(ds, kr, [1,2,3])
     dsnca = MetidaNCA.nca!(ds)
     pl = @test_nowarn MetidaNCA.pkplot(dsnca[1]; elim = true)
     pl = @test_nowarn MetidaNCA.pkplot(dsnca[1]; kelpoints = false, elim = true)
     MetidaNCA.setkelauto!(ds, true)
 
-    kr =  MetidaNCA.ElimRange(1.5,  10.0, true, [2.0, 2.5]; time  = true)
+    kr =  MetidaNCA.ElimRange(1.5,  10.0, true, [2.0, 2.5])
     MetidaNCA.setkelrange!(ds, kr, [1,2,3])
     dsncat = MetidaNCA.nca!(ds)
     pl = @test_nowarn MetidaNCA.pkplot(dsncat[1]; elim = true)

@@ -55,44 +55,33 @@ Elimination settings for PK subject.
 * `kelauto` 
 * `kelexcl` - excluded values.
 
-if keyword `time == false` (by default) - means that the time point number is used to specify start point, 
-end point and excluded values; `time == true`  - real time values will be used to declare range and exluded values.
 """
-mutable struct ElimRange{Symbol, T}
+mutable struct ElimRange{T}
     kelstart::T
     kelend::T
     kelauto::Bool
     kelexcl::Vector{T}
-    function ElimRange(kelstart::T, kelend::T, kelauto::Bool, kelexcl::Vector{T}; time = false)::ElimRange where T
+    function ElimRange(kelstart::T, kelend::T, kelauto::Bool, kelexcl::Vector{T})::ElimRange where T
         if !kelauto
             if kelend <= kelstart error("Start point: $(kelstart) end point: $(kelend), check that kelend > kelstart") end
         end
-        if time
-            if kelstart > kelend throw(ArgumentError("Kel start > kel end")) end
-            if kelstart in kelexcl || kelend in kelexcl throw(ArgumentError("Kel start or kel end in exclusions")) end
-            new{:time, T}(kelstart, kelend, kelauto, kelexcl)::ElimRange
-        else
-            if kelstart > kelend throw(ArgumentError("Kel start > kel end")) end
-            if kelstart < 0 throw(ArgumentError("Kel start point < 0")) end
-            if kelend   < 0 throw(ArgumentError("Kel endpoint < 0")) end
-            if any(x -> x < 0, kelexcl) throw(ArgumentError("Exclude point < 0")) end
-            if kelstart in kelexcl || kelend in kelexcl throw(ArgumentError("Kel start or kel end in exclusions")) end
-            new{:point, T}(kelstart, kelend, kelauto, kelexcl)::ElimRange
-        end
+        if kelstart > kelend throw(ArgumentError("Kel start > kel end")) end
+        if kelstart in kelexcl || kelend in kelexcl throw(ArgumentError("Kel start or kel end in exclusions")) end
+        new{T}(kelstart, kelend, kelauto, kelexcl)::ElimRange
     end
-    function ElimRange(kelstart::T, kelend::T, kelexcl::Vector{T}; time = false)::ElimRange where T
+    function ElimRange(kelstart::T, kelend::T, kelexcl::Vector{T})::ElimRange where T
         if kelstart < kelend
             kelauto = false
         else
             kelauto = true
         end
-        ElimRange(kelstart, kelend, kelauto, kelexcl; time = time)
+        ElimRange(kelstart, kelend, kelauto, kelexcl)
     end
-    function ElimRange(;kelstart::T = 0, kelend::T = 0, kelauto::Bool = true, kelexcl = nothing, time = false) where T
+    function ElimRange(;kelstart::T = 0, kelend::T = 0, kelauto::Bool = true, kelexcl::Union{Vector{T}, Nothing} = nothing) where T
         if isnothing(kelexcl) 
             kelexcl = T[]
         end
-        ElimRange(kelstart, kelend, kelauto, kelexcl; time = time)
+        ElimRange(kelstart, kelend, kelauto, kelexcl)
     end
 end
 

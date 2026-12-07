@@ -77,7 +77,7 @@ function applylimitrule!(time, obs, rule::LimitRule)
     #NaN Rule
     obsn = length(obs)
     #Replace BLQ  rule
-    if !isnan(rule.replace_blq)
+    if rule.replace_blq
         for i = 1:obsn
             if !ismissing(obs[i]) && (isnan(obs[i]) || obs[i] <= rule.lloq)
                 if i <= tmaxn

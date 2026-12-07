@@ -308,34 +308,13 @@ function step_2_interpolate!(time, obs::AbstractVector{T}, inds, tmaxn, intpm) w
 end
 
 
-function getexcltimes(time::AbstractVector{T}, excl::ElimRange{:time}) where T
-    if length(excl.kelexcl) > 0
-        inds = findall(x -> x in excl.kelexcl, time)
-        if isnothing(inds)
-            return T[], Int[] 
-        else
-            return time[inds], inds
-        end
-    else
-        return T[], Int[]
-    end
-end
-function getexcltimes(time, excl::ElimRange{:point})
-    return time[excl.kelexcl], excl.kelexcl
-end
-
-function getstimep(::Any, time_cp, excl::ElimRange{:time})
+function getstimep(::Any, time_cp, excl::ElimRange)
     return findfirst(x -> x >= excl.kelstart, time_cp)
 end
-function getstimep(time, time_cp, excl::ElimRange{:point}) 
-    return findfirst(x -> x >= time[excl.kelstart], time_cp)
-end
-function getetimep(::Any, time_cp,  excl::ElimRange{:time})
+function getetimep(::Any, time_cp,  excl::ElimRange)
     return findlast(x -> x <= excl.kelend, time_cp)
 end
-function getetimep(time, time_cp, excl::ElimRange{:point}) 
-    return findlast(x -> x <= time[excl.kelend], time_cp)
-end
+
 # 3
 # Elimination, TlastN, Tlast
 function step_3_elim!(result, data, adm, tmaxn, time_cp::AbstractVector{T}, obs_cp::AbstractVector{O}, keldata, kelrange) where T where O
@@ -344,7 +323,7 @@ function step_3_elim!(result, data, adm, tmaxn, time_cp::AbstractVector{T}, obs_
     time   = gettime(data)
     obsnum = length(time_cp)
     # data.kelrange.kelexcl - indexes; excltime - time values
-    excltime, _ = getexcltimes(time, kelrange)
+    excltime  =  kelrange.kelexcl
     # Unitful values
     r_time_cp = reinterpret(typeof(one(T)), time_cp)
     r_obs_cp  = reinterpret(typeof(one(O)), obs_cp)
@@ -363,14 +342,12 @@ function step_3_elim!(result, data, adm, tmaxn, time_cp::AbstractVector{T}, obs_
             end
             timep = collect(stimep:obsnum) # time points (and conc) - indexes for time vector from start to end
             # Esclude all indexes in kelrange.kelexcl
-            if length(kelrange.kelexcl) > 0
-                exclinds = findall(x -> x in excltime, time_cp)
-                filter!(x-> x ∉ exclinds, timep)
+            if length(excltime) > 0
+                filter!(x-> time_cp[x] ∉ excltime , timep)
             end
-            # find all concentrations <= 0 - indexes
-            zcinds = findall(x -> x <= zero(O), obs_cp)
-            # exclude concentrations <= 0 from time vector
-            filter!(x-> x ∉ zcinds, timep)
+            #  exclude concentrations <= 0 from time vector
+            filter!(x-> obs_cp[x] > zero(O), timep)
+
             if length(timep) > 2
                 logconc    = log.(r_obs_cp)
                 for i = length(timep)-2:-1:1
@@ -395,17 +372,17 @@ function step_3_elim!(result, data, adm, tmaxn, time_cp::AbstractVector{T}, obs_
             kelrange.kelauto = true
             return step_3_elim!(result, data, adm, tmaxn, time_cp, obs_cp, keldata, kelrange) 
         end
-        timep = collect(stimep:etimep)
-        if length(kelrange.kelexcl) > 0
-            @inbounds for i in kelrange.kelexcl
-                filter!(x-> x ∉ findall(x -> x in excltime, time_cp), timep)
-            end
-        end
-        zcinds = findall(x -> x <= zero(O), obs_cp)
-        filter!(x-> x ∉ zcinds, timep)
-        if length(timep) > 1
-            sl = slope(view(r_time_cp, timep), view(r_obs_cp, timep), funk = log)
 
+        timep = collect(stimep:etimep)
+        # Esclude all indexes in kelrange.kelexcl
+        if length(excltime) > 0
+            filter!(x-> time_cp[x] ∉ excltime, timep)
+        end
+        #  exclude concentrations <= 0 from time vector
+        filter!(x-> obs_cp[x] > zero(O), timep)
+
+        if length(timep) > 2
+            sl = slope(view(r_time_cp, timep), view(r_obs_cp, timep), funk = log)
             push!(keldata, time_cp[first(timep)], time_cp[last(timep)], sl[1], sl[2], sl[3], sl[4], sl[5])
         end
     end

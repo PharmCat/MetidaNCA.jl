@@ -20,8 +20,8 @@ function Base.show(io::IO, obj::DoseTime)
     end
 end
 
-function strelimrangetype(::ElimRange{:time}) return "Time values" end
-function strelimrangetype(::ElimRange{:point}) return "Points" end
+function strelimrangetype(::ElimRange) return "Time values" end
+
 function Base.show(io::IO, obj::ElimRange)
     print(io, "Automatic $(obj.kelauto); Elimination range ($(strelimrangetype(obj))): $(obj.kelstart) - $(obj.kelend) ")
     if length(obj.kelexcl) > 0
