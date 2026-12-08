@@ -55,44 +55,46 @@ Elimination settings for PK subject.
 * `kelauto` 
 * `kelexcl` - excluded values.
 
-if keyword `time == false` (by default) - means that the time point number is used to specify start point, 
-end point and excluded values; `time == true`  - real time values will be used to declare range and exluded values.
 """
-mutable struct ElimRange{Symbol, T}
+mutable struct ElimRange{T}
     kelstart::T
     kelend::T
     kelauto::Bool
     kelexcl::Vector{T}
-    function ElimRange(kelstart::T, kelend::T, kelauto::Bool, kelexcl::Vector{T}; time = false)::ElimRange where T
+    function ElimRange(kelstart::T, kelend::T, kelauto::Bool, kelexcl::Vector{T})::ElimRange where T
         if !kelauto
             if kelend <= kelstart error("Start point: $(kelstart) end point: $(kelend), check that kelend > kelstart") end
         end
-        if time
-            if kelstart > kelend throw(ArgumentError("Kel start > kel end")) end
-            if kelstart in kelexcl || kelend in kelexcl throw(ArgumentError("Kel start or kel end in exclusions")) end
-            new{:time, T}(kelstart, kelend, kelauto, kelexcl)::ElimRange
-        else
-            if kelstart > kelend throw(ArgumentError("Kel start > kel end")) end
-            if kelstart < 0 throw(ArgumentError("Kel start point < 0")) end
-            if kelend   < 0 throw(ArgumentError("Kel endpoint < 0")) end
-            if any(x -> x < 0, kelexcl) throw(ArgumentError("Exclude point < 0")) end
-            if kelstart in kelexcl || kelend in kelexcl throw(ArgumentError("Kel start or kel end in exclusions")) end
-            new{:point, T}(kelstart, kelend, kelauto, kelexcl)::ElimRange
-        end
+        if kelstart > kelend throw(ArgumentError("Kel start > kel end")) end
+        if kelstart in kelexcl || kelend in kelexcl throw(ArgumentError("Kel start or kel end in exclusions")) end
+        new{T}(kelstart, kelend, kelauto, kelexcl)::ElimRange
     end
-    function ElimRange(kelstart::T, kelend::T, kelexcl::Vector{T}; time = false)::ElimRange where T
+    function ElimRange(kelstart::T, kelend::T, kelexcl::Vector{T})::ElimRange where T
         if kelstart < kelend
             kelauto = false
         else
             kelauto = true
         end
-        ElimRange(kelstart, kelend, kelauto, kelexcl; time = time)
+        ElimRange(kelstart, kelend, kelauto, kelexcl)
     end
-    function ElimRange(;kelstart::T = 0, kelend::T = 0, kelauto::Bool = true, kelexcl = nothing, time = false) where T
-        if isnothing(kelexcl) 
-            kelexcl = T[]
+    function ElimRange(kelstart::T, kelend::T, kelexcl::Vector{T})::ElimRange where T
+        if kelstart < kelend
+            kelauto = false
+        else
+            kelauto = true
         end
-        ElimRange(kelstart, kelend, kelauto, kelexcl; time = time)
+        ElimRange(kelstart, kelend, kelauto, kelexcl)
+    end
+    function ElimRange(kelstart, kelend, kelauto, kelexcl::Vector{T})::ElimRange where T
+        ElimRange(T(kelstart), T(kelend), kelauto, kelexcl)
+    end
+    function ElimRange(;kelstart = zero(Float64), kelend = zero(Float64), kelauto::Bool = true, kelexcl = nothing) 
+        if isnothing(kelexcl) 
+            kelexcl = Float64[]
+        elseif kelexcl isa AbstractVector{Integer}
+            kelexcl = float.(kelexcl)
+        end
+        ElimRange(kelstart, kelend, kelauto, kelexcl)
     end
 end
 
@@ -298,14 +300,13 @@ end
 * `lloq` - LLOQ - low limit of quantification;
 * `btmax` - value for points before Tmax;
 * `atmat` - values for points after Tmax;
-* `nan` - values for replacing `NaN`;
-* `rm` - if `true`, removee all `NaN` points.
+* `replace_blq` - ;
+* `drop_missing` - .
 
 Rule for PK subject.
 
-* STEP 1 (NaN step): replace all `NaN` and `missing` values with nan keyword value (if `nan` not NaN);
-* STEP 2 (LLOQ step): replace values below `lloq` with `btmax` value if this value befor Tmax or with atmax if this value after Tmax (if `lloq` not NaN);
-* STEP 3 (remove NaN): `rm` == true, then remove all `NaN` and `missing` values.
+* STEP 1: if `replace_blq` NaN or values < lloq replaced btmax and atmax values
+* STEP 2: if `drop_missing` drop all missing values;
 
 See also: [`applylimitrule!`](@ref)
 """
@@ -313,8 +314,8 @@ struct LimitRule{T<:Number}
     lloq::T
     btmax::T
     atmax::T
-    nan::T
-    rm::Bool
+    replace_blq::Bool
+    drop_missing::Bool
     # Need to rewrite intervals 
     # drop before dosetime
     # dosetieme - first
@@ -322,14 +323,14 @@ struct LimitRule{T<:Number}
     # aftet Cmax - last
     # first afer last
     # other 
-    function LimitRule(lloq::T, btmax, atmax, nan, rm::Bool) where T <: Number
-        new{T}(lloq, T(btmax), T(atmax), T(nan), rm)::LimitRule
+    function LimitRule(lloq::T, btmax, atmax, replace_blq::Bool, drop_missing::Bool) where T <: Number
+        new{T}(lloq, T(btmax), T(atmax), replace_blq, drop_missing)::LimitRule
     end
-    function LimitRule(lloq::Int, btmax, atmax, nan, rm::Bool)
-        new{Float64}(Float64(lloq), Float64(btmax), Float64(atmax), Float64(nan), rm)::LimitRule
+    function LimitRule(lloq::Int, btmax, atmax, replace_blq::Bool, drop_missing::Bool)
+        new{Float64}(Float64(lloq), Float64(btmax), Float64(atmax), replace_blq, drop_missing)::LimitRule
     end
-    function LimitRule(;nan = NaN, lloq = NaN, btmax = NaN, atmax = NaN,  rm::Bool = false)
-        LimitRule(lloq, btmax, atmax, nan, rm)
+    function LimitRule(;replace_blq = true, lloq = 0, btmax = NaN, atmax = NaN,  drop_missing::Bool = false)
+        LimitRule(lloq, btmax, atmax, replace_blq, drop_missing)
     end
 end
 #=

@@ -264,7 +264,14 @@ function _elimplot!(p, subj, keldata, ls; kelexcl = true, kelpoints = true, obsn
                 y = @. exp(lzint + lz * x)
             end
             pkelimpplot!(p, x, y; title =  p.subplots[1].attr[:title]*"\n($(round(lzint, sigdigits = 4))+$(round(lz, sigdigits = 4))*Time; aR²=$(round(arsq, sigdigits = 3)))")
-            extimes, exinds = getexcltimes(gettime(subj), subj.kelrange)
+            timevals = gettime(subj)
+            extimes  = subj.kelrange.kelexcl
+            exinds   = Int[]
+            @inbounds for i = 1:length(timevals)
+                if timevals[i] in extimes
+                    push!(exinds, i)
+                end
+            end
             if kelexcl && length(subj.kelrange.kelexcl) > 0
                 exconc  = getobs(subj, obsname)[exinds]
                 if ls 
@@ -273,13 +280,13 @@ function _elimplot!(p, subj, keldata, ls; kelexcl = true, kelpoints = true, obsn
                 pkelimpdroppoints!(p, extimes, exconc)
             end
             if kelpoints
-                tsn = findfirst(x-> x == ts, gettime(subj))
-                ten = findfirst(x-> x == te, gettime(subj))
+                tsn = findfirst(x-> x == ts, timevals)
+                ten = findfirst(x-> x == te, timevals)
                 timenrange = collect(tsn:ten)
                 if length(subj.kelrange.kelexcl) > 0
                     filter!(x-> !(x in exinds), timenrange)
                 end
-                times = gettime(subj)[timenrange]
+                times = timevals[timenrange]
                 conc  = getobs(subj, obsname)[timenrange]
                 if ls 
                     @. conc = log(conc)

@@ -172,14 +172,14 @@ include("refdicts.jl")
     MetidaNCA.pkplot!(ds[1]; ylims = (0, 250), yscale = :log10, legend = false)
 
     # ElimRange NCA PLOTS with ElimRange
-    kr =  MetidaNCA.ElimRange(kelstart = 4, kelend = 12, kelexcl = Int[5,6])
+    kr =  MetidaNCA.ElimRange(kelstart = 1.5, kelend = 10.0, kelexcl = [2.0, 2.5])
     MetidaNCA.setkelrange!(ds, kr, [1,2,3])
     dsnca = MetidaNCA.nca!(ds)
     pl = @test_nowarn MetidaNCA.pkplot(dsnca[1]; elim = true)
     pl = @test_nowarn MetidaNCA.pkplot(dsnca[1]; kelpoints = false, elim = true)
     MetidaNCA.setkelauto!(ds, true)
 
-    kr =  MetidaNCA.ElimRange(1.5,  10.0, true, [2.0, 2.5]; time  = true)
+    kr =  MetidaNCA.ElimRange(1.5,  10.0, true, [2.0, 2.5])
     MetidaNCA.setkelrange!(ds, kr, [1,2,3])
     dsncat = MetidaNCA.nca!(ds)
     pl = @test_nowarn MetidaNCA.pkplot(dsncat[1]; elim = true)
@@ -222,7 +222,7 @@ include("refdicts.jl")
     dsncafromds = MetidaNCA.nca(tdat, cdat)
     @test  sbj[:AUClast]  ≈ dsncafromds[:AUClast]
 
-    # Missing NaN
+    # NaN Missing 
     dsncafromds =  MetidaNCA.nca(missingpk, :Time, :Concentration, io = io, verbose = 2, dosetime = MetidaNCA.DoseTime(dose = 100, time = 0, tau = 48))
     @test  sbj[:AUClast]  ≈ dsncafromds[:AUClast]
     auc048 = dsncafromds[:AUCtau]
@@ -236,7 +236,16 @@ include("refdicts.jl")
 
 
     # Missing string LLOQ
-    MetidaNCA.pkimport(lloqpk, :Time, :Concentration, warn = false)
+    lloqpki = MetidaNCA.pkimport(lloqpk, :Time, :Concentration, warn = false, blq = NaN)
+    @test  ismissing(MetidaNCA.getobs(lloqpki)[1]) 
+    @test  ismissing(MetidaNCA.getobs(lloqpki)[13])
+    @test  ismissing(MetidaNCA.getobs(lloqpki)[15])
+
+    lloqpki = MetidaNCA.pkimport(lloqpk, :Time, :Concentration, warn = false, blq = "LLOQ")
+    @test  isnan(MetidaNCA.getobs(lloqpki)[1]) 
+    @test  isnan(MetidaNCA.getobs(lloqpki)[13])
+    @test  isnan(MetidaNCA.getobs(lloqpki)[15])
+
     dsncafromds =  MetidaNCA.nca(lloqpk, :Time, :Concentration, io = io, verbose = 2, warn = false)
     @test  sbj[:AUClast]  ≈ dsncafromds[:AUClast]
 
@@ -249,11 +258,12 @@ include("refdicts.jl")
     @test dsncafromds2[:AUClast] ≈ 9585.189297075749
 
     dsncafromds =  MetidaNCA.nca(missingpk, :Time, :Concentration;
-    limitrule = MetidaNCA.LimitRule(;lloq = 0, btmax = 0, atmax = NaN, nan = NaN, rm = true))
+    limitrule = MetidaNCA.LimitRule(;lloq = 0, btmax = 0, atmax = NaN, replace_blq = true, drop_missing = true))
     @test  sbj[:AUClast]  ≈ dsncafromds[:AUClast]
 
-    dsncafromds =  MetidaNCA.pkimport(missingpk, :Time, :Concentration, :Subject;
-    limitrule = MetidaNCA.LimitRule(;lloq = 0, btmax = 0, atmax = NaN, nan = NaN, rm = true))
+    # limitrule keeyword deprecated
+    #dsncafromds =  MetidaNCA.pkimport(missingpk, :Time, :Concentration, :Subject;
+    #limitrule = MetidaNCA.LimitRule(;lloq = 0, btmax = 0, atmax = NaN, nan = NaN, rm = true))
 
 
     # PD import
@@ -263,60 +273,29 @@ include("refdicts.jl")
     pl = @test_nowarn MetidaNCA.pkplot!(pd; legend = true, drawbl = true, drawth = true, drawdt = true)
     # Multiple time
 
-    @test_logs (:warn, r"^Subject: \(1,\), Not all time values is unique \(.*\), function 'last' used to get observation!$") (:warn,"Some concentration values maybe not a number, try to fix.") ds = MetidaNCA.pkimport(multtimepk, :Time, :Concentration, :Subject)
+    # repeated time values are not supported
+    @test_throws "Subject: (1,), Not all time values is unique ([96.0, 2.5, 4.0])!" MetidaNCA.pkimport(multtimepk, :Time, :Concentration, :Subject; warn = false)
 
     @test Set(MetidaNCA.nonunique(multtimepk.Time)) == Set([96.0, 4.0, 2.5])
 
     @test MetidaNCA.nonunique([3.0, 1.0, 3.0, 2.0, 1.0]) == [3.0, 1.0]
 
-    dsmultt = MetidaNCA.pdimport(multtimepk, :Time, :Concentration, :Subject; warn = false)
-    @test MetidaNCA.gettime(dsmultt[1]) ≈ [0.0
-    0.5
-    1.0
-    1.5
-    2.0
-    2.5
-    3.0
-    4.0
-    5.0
-    6.0
-    8.0
-    10.0
-    12.0
-    24.0
-    48.0
-    72.0
-    96.0]
-    @test MetidaNCA.getobs(dsmultt[1]) ≈ [0.0
-    178.949
-    190.869
-    164.927
-    139.962
-    129.59
-    131.369
-    150.854
-    121.239
-    139.229
-    128.52
-    143.243
-    144.964
-    133.16
-    137.271
-    112.846
-    0.0]
-
+    @test_throws "Subject: (1,), Not all time values is unique ([96.0, 2.5, 4.0])!" MetidaNCA.pdimport(multtimepk, :Time, :Concentration, :Subject; warn = false)
+ 
     # Apply modify! function
     function newparam(data)
         data.result[:AUChalf] = data.result[:AUClast] / 2
     end
 
     dsncafromds =  MetidaNCA.nca(missingpk, :Time, :Concentration;
-    limitrule = MetidaNCA.LimitRule(;lloq = 0, btmax = 0, atmax = NaN, nan = NaN, rm = true), modify! = newparam)
-    dsncafromds[:AUChalf] ≈ dsncafromds[:AUClast] / 2
+    limitrule = MetidaNCA.LimitRule(;lloq = 0, btmax = 0, atmax = NaN, replace_blq = false, drop_missing = true), modify! = newparam)
+    @test dsncafromds[:AUChalf] ≈ dsncafromds[:AUClast] / 2
 
-    #redirect_stderr(Base.DevNull())
+    # a string column gives the same values as the numeric one: "NaN" is BLQ,
+    # "missing" is not a number
     missingpk.ConcentrationStr = string.(missingpk.Concentration)
-    @test_logs (:warn, "Some concentration values maybe not a number, try to fix.") (:warn, "Value missing parsed as `NaN`") pkiw = MetidaNCA.pkimport(missingpk, :Time, :ConcentrationStr)
+    pkiw = @test_logs (:warn, "Some concentration values maybe not a number, try to fix.") (:warn, "Value missing parsed as missing") MetidaNCA.pkimport(missingpk, :Time, :ConcentrationStr)
+    @test isequal(MetidaNCA.getobs(pkiw), MetidaNCA.getobs(MetidaNCA.pkimport(missingpk, :Time, :Concentration)))
 
     # import covariates
     @test MetidaNCA.makecovariate([2])[1] == 2
@@ -1532,7 +1511,7 @@ end
     sort!(ds, :Subject)
     @testset "  setkelrange!                                             " begin
         dsnca1 = deepcopy(MetidaNCA.nca!(ds[1], adm = :ev, calcm = :luldt))
-        kr =  MetidaNCA.ElimRange(kelstart = 12, kelend = 16)
+        kr =  MetidaNCA.ElimRange(kelstart = 10, kelend = 72)
         MetidaNCA.setkelrange!(ds[1], kr)
         dsnca2 = deepcopy(MetidaNCA.nca!(ds[1], adm = :ev, calcm = :luldt))
         @test dsnca1.keldata.ar[3] ≈ 0.7147692761075757
@@ -1540,28 +1519,28 @@ end
         @test dsnca1.keldata.a[3] ≈ dsnca2.keldata.a[1]
         @test dsnca1.keldata.b[3] ≈ dsnca2.keldata.b[1]
 
-        kr =  MetidaNCA.ElimRange(kelstart = 12, kelend = 16, kelexcl = Int[5,6])
+        kr =  MetidaNCA.ElimRange(kelstart = 10, kelend = 72, kelexcl = [2, 2.5])
         MetidaNCA.setkelrange!(ds[1], kr)
         dsnca3 = deepcopy(MetidaNCA.nca!(ds[1], adm = :ev, calcm = :luldt))
         @test dsnca1.keldata.ar[3] ≈ dsnca3.keldata.ar[1]
         @test dsnca1.keldata.a[3] ≈ dsnca3.keldata.a[1]
         @test dsnca1.keldata.b[3] ≈ dsnca3.keldata.b[1]
 
-        kr =  MetidaNCA.ElimRange(kelexcl = Int[5,6])
+        kr =  MetidaNCA.ElimRange(kelexcl = [2, 2.5])
         MetidaNCA.setkelrange!(ds[1], kr; kelauto = true)
         dsnca4 = deepcopy(MetidaNCA.nca!(ds[1], adm = :ev, calcm = :luldt))
         @test dsnca1.keldata.ar[3] ≈ dsnca4.keldata.ar[3]
         @test dsnca1.keldata.a[3] ≈ dsnca4.keldata.a[3]
         @test dsnca1.keldata.b[3] ≈ dsnca4.keldata.b[3]
 
-        kr =  MetidaNCA.ElimRange(kelstart = 4, kelend = 12, kelexcl = Int[5,6])
+        kr =  MetidaNCA.ElimRange(kelstart = 1.5, kelend = 10, kelexcl = [2, 2.5])
         MetidaNCA.setkelrange!(ds[1], kr)
         krs = MetidaNCA.getkelrange(ds[1])
-        @test krs.kelstart == 4
-        @test krs.kelend == 12
-        @test krs.kelexcl == [5,6]
-        kr2 =  MetidaNCA.ElimRange(kelstart = 3, kelend = 12, kelexcl = Int[7])
-        MetidaNCA.setkelrange!(ds, kr2, 4)
+        @test krs.kelstart == 1.5
+        @test krs.kelend == 10
+        @test krs.kelexcl == [2, 2.5]
+        kr2 =  MetidaNCA.ElimRange(kelstart = 1.0, kelend = 10.0, kelexcl = Int[3.0])
+        MetidaNCA.setkelrange!(ds, kr2, 1)
         MetidaNCA.setkelrange!(ds, kr2, [1,2,3])
         MetidaNCA.setkelrange!(ds, kr2, Dict(:Formulation => "R"))
         MetidaNCA.setkelrange!(ds, kr2)
@@ -1570,13 +1549,22 @@ end
     end
 end
 @testset "  applylimitrule!                                          " begin
+
+    lr = MetidaNCA.LimitRule(;lloq = 0.5, btmax = 0.5, atmax = NaN, replace_blq = true, drop_missing = true)
+    t = [1, 3, 5]
+    c = [NaN, 1.0 , 0.5]
+    MetidaNCA.applylimitrule!(t, c, lr)
+
+    c = [1.0, 1.0 , missing]
+    MetidaNCA.applylimitrule!(t, c, lr)
+
+
     ds = MetidaNCA.pkimport(pkdata2, :Time, :Concentration, [:Subject, :Formulation])
     sort!(ds, :Subject)
-    lr = MetidaNCA.LimitRule(;lloq = 0.5, btmax = 0.0, atmax = NaN, nan = NaN, rm = true)
     MetidaNCA.applylimitrule!(ds[1], lr)
     dsnca = MetidaNCA.nca!(ds, adm = :ev, calcm = :luldt)
 
-    lr = MetidaNCA.LimitRule(;lloq = 0.5, btmax = 0.5, atmax = NaN, nan = NaN, rm = true)
+   
     function af(sbj)
         sbj.id[:Subject] == 1
     end
@@ -1598,10 +1586,11 @@ end
     @test isnan(MetidaNCA.getobs(ds)[15])
     @test length(ds) == 18
     MetidaNCA.applylimitrule!(ds, lr)
-    @test length(ds) == 16
+    @test length(ds) == 17
+    @test isnan(MetidaNCA.getobs(ds)[14])
 
     ds = MetidaNCA.pkimport(missingpk, :Time, :Concentration)
-    lr = MetidaNCA.LimitRule(;lloq = 180, btmax = 0.0, atmax = 0.5, nan = 1000, rm = false)
+    lr = MetidaNCA.LimitRule(;lloq = 180, btmax = 0.0, atmax = 0.5, replace_blq = true, drop_missing = true)
     MetidaNCA.applylimitrule!(ds, lr)
     @test MetidaNCA.getobs(ds) ==  [0.0
     0.0
@@ -1615,9 +1604,8 @@ end
     0.5
     0.5
     0.5
- 1000.0
     0.5
- 1000.0
+    0.5
     0.5
     0.5
     0.5]
@@ -1896,16 +1884,16 @@ end
     end
     @testset "  A user-set kelauto is kept                           " begin
         subj = MetidaNCA.pkimport(missingpk, :Time, :Concentration;
-                   elimrange = MetidaNCA.ElimRange(kelstart = 13, kelend = 18, kelauto = false,))
+                   elimrange = MetidaNCA.ElimRange(kelstart = 11, kelend = 72, kelauto = false,))
         @test MetidaNCA.getkelauto(subj) == false          
         MetidaNCA.nca!(subj)
         @test MetidaNCA.getkelauto(subj) == false
-        @test MetidaNCA.getkelrange(subj).kelstart == 13
-        @test MetidaNCA.getkelrange(subj).kelend   == 18
+        @test MetidaNCA.getkelrange(subj).kelstart == 11
+        @test MetidaNCA.getkelrange(subj).kelend   == 72
     end
     @testset "  In time mode kelexcl keeps times only                " begin
         subj = MetidaNCA.pkimport(missingpk, :Time, :Concentration;
-                   elimrange = MetidaNCA.ElimRange(10.0, 72.0, true, Float64[]; time = true))
+                   elimrange = MetidaNCA.ElimRange(10.0, 72.0, true, Float64[]))
         MetidaNCA.nca!(subj)
         @test isempty(MetidaNCA.getkelrange(subj).kelexcl)
     end
@@ -1951,16 +1939,16 @@ end
 
     @testset "  ElimRange forms and the manual mode                 " begin
         @test MetidaNCA.ElimRange(2, 5, Int[]) isa MetidaNCA.ElimRange
-        @test MetidaNCA.ElimRange(10.0, 72.0, Float64[]; time = true) isa MetidaNCA.ElimRange
+        @test MetidaNCA.ElimRange(10.0, 72.0, Float64[]) isa MetidaNCA.ElimRange
         @test MetidaNCA.ElimRange(kelstart = 10.0, kelend = 72.0,
-                                  kelexcl = Float64[], time = true) isa MetidaNCA.ElimRange
+                                  kelexcl = Float64[]) isa MetidaNCA.ElimRange
  
         @test_throws Exception MetidaNCA.ElimRange(kelauto = false)
  
         subj = MetidaNCA.pkimport(pkdata2, :Time, :Concentration, [:Subject])[1]
         @test (MetidaNCA.setkelauto!(subj, true); MetidaNCA.getkelauto(subj))
         @test_throws Exception MetidaNCA.setkelauto!(subj, false)
-        MetidaNCA.setkelrange!(subj, MetidaNCA.ElimRange(kelstart = 5, kelend = 8))
+        MetidaNCA.setkelrange!(subj, MetidaNCA.ElimRange(kelstart = 2, kelend = 4))
         MetidaNCA.setkelauto!(subj, false)
         @test MetidaNCA.getkelauto(subj) == false
     end
@@ -1986,7 +1974,7 @@ end
  
         subj = MetidaNCA.pkimport(t, c;
                    dosetime = MetidaNCA.DoseTime(dose = 1.0, time = 0.0))
-        MetidaNCA.setkelrange!(subj, MetidaNCA.ElimRange(kelstart = 5, kelend = 8,
+        MetidaNCA.setkelrange!(subj, MetidaNCA.ElimRange(kelstart = 3.5, kelend = 12,
                                                          kelauto = false))
         r3 = MetidaNCA.nca!(subj; adm = :iv)
         @test r3[:NpLZ] == 4
@@ -2185,6 +2173,8 @@ end
         @test length(MetidaNCA.nca!(ds)) == length(ds)
     end
 
+    #=
+    # DEPRECATED 
     @testset "  limitrule as an import keyword                       " begin
         lr = MetidaNCA.LimitRule(lloq = 5.0, btmax = 0.0, atmax = 0.0)
         s1 = MetidaNCA.pkimport([0.0, 1.0, 2.0, 3.0], [0.0, 10.0, 5.0, 1.0]; limitrule = lr)
@@ -2201,6 +2191,7 @@ end
         MetidaNCA.applylimitrule!(dsr, lr)
         @test all(i -> isequal(MetidaNCA.getobs(ds[i]), MetidaNCA.getobs(dsr[i])), 1:length(ds))
     end
+    =#
 
     @testset "  show methods                                        " begin
         io = IOBuffer()
@@ -2230,6 +2221,198 @@ end
         @test MetidaNCA.minconc(subj, true) > 0
         @test MetidaNCA.minconc(subj) >= 0
         @test MetidaNCA.maxconc(subj) > 0
+    end
+end
+
+# Import policy: NaN is BLQ, anything that is not a number is missing, the
+# blq keyword sets the BLQ label, time values are unique within a subject.
+# @test_broken marks a deviation from the policy found in the review; when the
+# deviation is fixed the test reports an unexpected pass and becomes @test.
+@testset "  Import: BLQ, missing and time values                     " begin
+    t4    = [0.0, 1.0, 2.0, 3.0]
+    obsof = MetidaNCA.getobs
+
+    @testset "  numeric column                                      " begin
+        c = [0.0, NaN, 2.0, missing]
+        @test isequal(obsof(MetidaNCA.pkimport(t4, c)), [0.0, NaN, 2.0, missing])
+        @test isequal(obsof(MetidaNCA.pkimport(t4, c; blq = NaN)), [0.0, NaN, 2.0, missing])
+        @test isequal(obsof(MetidaNCA.pkimport(t4, c; blq = NaN32)), [0.0, NaN, 2.0, missing])
+        @test isequal(obsof(MetidaNCA.pkimport(t4, c; blq = "NaN")), [0.0, NaN, 2.0, missing])
+        # a string label: NaN is not BLQ and becomes missing
+        @test isequal(obsof(MetidaNCA.pkimport(t4, c; blq = "BLQ")), [0.0, missing, 2.0, missing])
+        # integer values are converted to float
+        @test eltype(obsof(MetidaNCA.pkimport(t4, [0, 10, 5, 1]; warn = false))) == Float64
+        @test eltype(obsof(MetidaNCA.pkimport(t4, Int32[0, 10, 5, 1]; warn = false))) == Float64
+        @test eltype(obsof(MetidaNCA.pkimport(t4, [0, 10, 5, 1]; blq = "NaN", warn = false))) == Float64
+    end
+
+    @testset "  string column                                       " begin
+        s  = ["0", "BLQ", "1.5", "NaN", "abc", "", " 2 "]
+        ts = collect(0.0:6.0)
+        @test isequal(obsof(MetidaNCA.pkimport(ts, s; warn = false)),
+                      [0.0, missing, 1.5, NaN, missing, missing, 2.0])
+        @test isequal(obsof(MetidaNCA.pkimport(ts, s; blq = "BLQ", warn = false)),
+                      [0.0, NaN, 1.5, missing, missing, missing, 2.0])
+        @test isequal(obsof(MetidaNCA.pkimport(ts, s; blq = "NaN", warn = false)),
+                      [0.0, missing, 1.5, NaN, missing, missing, 2.0])
+        # the label is compared exactly: case and spaces matter
+        @test ismissing(obsof(MetidaNCA.pkimport([0.0, 1.0], ["1", "BLQ "]; blq = "BLQ", warn = false))[2])
+        @test ismissing(obsof(MetidaNCA.pkimport([0.0, 1.0], ["1", "blq"]; blq = "BLQ", warn = false))[2])
+        # an empty label marks empty strings
+        @test isnan(obsof(MetidaNCA.pkimport([0.0, 1.0], ["1", ""]; blq = "", warn = false))[2])
+        # missing in a string column stays missing
+        @test isequal(obsof(MetidaNCA.pkimport(t4, Union{Missing, String}["0", missing, "BLQ", "2"];
+                                               blq = "BLQ", warn = false)),
+                      [0.0, missing, NaN, 2.0])
+    end
+
+    @testset "  columns read by CSV                                 " begin
+        txt = "Subject,Time,C\n1,0,BLQ\n1,1,10\n1,2,5\n1,3,BLQ\n"
+        for pool in (false, true)
+            df = CSV.read(IOBuffer(txt), DataFrame; pool = pool)
+            s  = MetidaNCA.pkimport(df, :Time, :C, :Subject; blq = "BLQ", warn = false)[1]
+            @test isequal(obsof(s), [NaN, 10.0, 5.0, NaN])
+        end
+    end
+
+    @testset "  table forms and several observation columns         " begin
+        df = DataFrame(Subject = [1, 1, 1, 1, 2, 2, 2, 2],
+                       Time    = [3.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 3.0],
+                       C1      = ["BLQ", "BLQ", "10", "5", "0", "8", "NaN", "abc"],
+                       C2      = [1.0, NaN, 2.0, 1.0, 0.0, 1.0, NaN, 0.5])
+        df0 = deepcopy(df)
+        ds  = MetidaNCA.pkimport(df, :Time, [:C1, :C2], :Subject; blq = "BLQ", warn = false)
+        # observations follow the sorted time values
+        @test MetidaNCA.gettime(ds[1]) == [0.0, 1.0, 2.0, 3.0]
+        @test isequal(MetidaNCA.getobs(ds[1], :C1), [NaN, 10.0, 5.0, NaN])
+        @test isequal(MetidaNCA.getobs(ds[1], :C2), [missing, 2.0, 1.0, 1.0])
+        @test isequal(MetidaNCA.getobs(ds[2], :C1), [0.0, 8.0, missing, missing])
+        # the default label keeps NaN in the numeric column
+        ds2 = MetidaNCA.pkimport(df, :Time, [:C1, :C2], :Subject; warn = false)
+        @test isequal(MetidaNCA.getobs(ds2[1], :C2), [NaN, 2.0, 1.0, 1.0])
+        @test isequal(MetidaNCA.getobs(ds2[2], :C1), [0.0, 8.0, NaN, missing])
+        # one subject from a table, and the keyword form
+        s1 = MetidaNCA.pkimport(df[1:4, :], :Time, :C1; blq = "BLQ", warn = false)
+        @test isequal(obsof(s1), [NaN, 10.0, 5.0, NaN])
+        s2 = MetidaNCA.pkimport(df[1:4, :]; time = :Time, conc = :C1, blq = "BLQ", warn = false)
+        @test isequal(obsof(s2), [NaN, 10.0, 5.0, NaN])
+        # the source table is not changed
+        @test isequal(df, df0)
+    end
+
+    @testset "  blq keyword values                                  " begin
+        @test_throws ErrorException MetidaNCA.pkimport(t4, [0.0, 1.0, 2.0, 3.0]; blq = 0.0)
+        @test_throws ErrorException MetidaNCA.pkimport(t4, [0.0, 1.0, 2.0, 3.0]; blq = 1)
+        @test_throws ErrorException MetidaNCA.pkimport(t4, [0.0, 1.0, 2.0, 3.0]; blq = missing)
+        @test_throws ErrorException MetidaNCA.pkimport(DataFrame(S = [1, 1], T = [0.0, 1.0], C = [0.0, 1.0]),
+                                                       :T, :C, :S; blq = 0.5)
+  
+        @test MetidaNCA.checkblq(nothing) === nothing
+        @test isequal(obsof(MetidaNCA.pkimport(t4, [0.0, NaN, 2.0, 1.0]; blq = nothing)),
+                             [0.0, missing, 2.0, 1.0])
+
+        @test isnan(obsof(MetidaNCA.pkimport(t4, ["0", "BLQ", "2", "1"];
+                                                    blq = strip(" BLQ "), warn = false))[2])
+        @test isnan(obsof(MetidaNCA.pkimport(t4, ["0", "BLQ", "2", "1"];
+                                                    blq = CSV.InlineStrings.String7("BLQ"), warn = false))[2])
+    end
+
+    @testset "  element types without a checkobsvec method          " begin
+        # Review: these columns were imported by 0.8.0 and now raise a
+        # MethodError (Vector{Any} is what XLSX gives for a mixed column)
+        @test isequal(obsof(MetidaNCA.pkimport(t4, Any[0.0, "BLQ", 1.5, missing]; blq = "BLQ", warn = false)),
+                             [0.0, NaN, 1.5, missing])
+        @test obsof(MetidaNCA.pkimport(t4, Any[0.0, 1.0, 1.5, 0.5]; warn = false)) == [0.0, 1.0, 1.5, 0.5]
+        @test isequal(obsof(MetidaNCA.pkimport(t4, Union{Float64, String}[0.0, "BLQ", 1.5, 0.5]; blq = "BLQ", warn = false)),
+                             [0.0, NaN, 1.5, 0.5])
+        @test all(ismissing, obsof(MetidaNCA.pkimport(t4, [missing, missing, missing, missing]; warn = false)))
+        @test isequal(obsof(MetidaNCA.pkimport(t4, Union{Nothing, Float64}[0.0, nothing, 1.5, 0.5]; warn = false)),
+                             [0.0, missing, 1.5, 0.5])
+    end
+
+    @testset "  integer and unitful columns with a string label     " begin
+        # Review: with a string label integer values are not converted to
+        # float, and nca! fails on an interior missing value
+        @test eltype(obsof(MetidaNCA.pkimport(t4, [0, 10, 5, 1]; blq = "BLQ", warn = false))) <: Union{Missing, Float64}
+        @test !isnothing(MetidaNCA.nca!(MetidaNCA.pkimport([0.0, 1.0, 2.0, 3.0, 4.0],
+                                    Union{Missing, Int}[0, 10, missing, 4, 1]; blq = "BLQ", warn = false)))
+        uc = [0.0, NaN, 2.0, 1.0] .* u"ng/mL"
+        @test isnan(obsof(MetidaNCA.pkimport(t4 .* u"hr", uc; warn = false))[2])
+        # Review: replace(vec, NaN => missing) does not match a unitful NaN
+        @test ismissing(obsof(MetidaNCA.pkimport(t4 .* u"hr", uc; blq = "BLQ", warn = false))[2])
+    end
+
+    @testset "  duplicate time values                               " begin
+        dd = DataFrame(Subject = [1, 1, 1, 1], Time = [0.0, 1.0, 1.0, 2.0], C = [0.0, 10.0, 11.0, 5.0])
+        @test_throws ErrorException MetidaNCA.pkimport(dd, :Time, :C, :Subject)
+        @test_throws "Not all time values is unique" MetidaNCA.pkimport(dd, :Time, :C, :Subject)
+        @test_throws ErrorException MetidaNCA.pkimport(multtimepk, :Time, :Concentration, :Subject; warn = false)
+        # Review: the other import forms accept repeated time values
+        @test_broken try MetidaNCA.pkimport(dd, :Time, :C); false catch e; e isa ErrorException end
+        @test_broken try MetidaNCA.pkimport(dd.Time, dd.C); false catch e; e isa ErrorException end
+        @test try MetidaNCA.pdimport(dd, :Time, :C, :Subject; warn = false); false catch e; e isa ErrorException end
+        @test_broken try MetidaNCA.pdimport(dd.Time, dd.C); false catch e; e isa ErrorException end
+    end
+
+    @testset "  warnings                                            " begin
+        @test_logs (:warn, "Some concentration values maybe not a number, try to fix.") (:warn, "Value x parsed as missing") MetidaNCA.pkimport(t4, ["0", "BLQ", "2", "x"]; blq = "BLQ")
+        @test_logs (:warn, "Some concentration values maybe not a number, try to fix.") (:warn, "Value BLQ parsed as missing") MetidaNCA.pkimport(t4, ["0", "BLQ", "2", "1"])
+        @test_logs (:warn, "Concentration values transformed to float.") MetidaNCA.pkimport(t4, [0, 1, 2, 3])
+        @test_logs MetidaNCA.pkimport(t4, ["0", "BLQ", "2", "x"]; blq = "BLQ", warn = false)
+    end
+
+    @testset "  pharmacodynamic import                              " begin
+        # no label by default: NaN becomes missing
+        @test isequal(obsof(MetidaNCA.pdimport(t4, [0.0, NaN, 2.0, 1.0])), [0.0, missing, 2.0, 1.0])
+        @test isequal(obsof(MetidaNCA.pdimport(t4, [0.0, NaN, 2.0, 1.0]; blq = NaN)), [0.0, NaN, 2.0, 1.0])
+        @test isequal(obsof(MetidaNCA.pdimport(t4, ["0", "BLQ", "2", "1"]; blq = "BLQ", warn = false)),
+                      [0.0, NaN, 2.0, 1.0])
+        # Review: pdimport does not check blq, a number is taken as NaN
+        @test try MetidaNCA.pdimport(t4, [0.0, NaN, 2.0, 1.0]; blq = 5.0); false catch e; e isa ErrorException end
+        # Review: the vector and one-subject forms do not sort time values
+        @test MetidaNCA.gettime(MetidaNCA.pdimport([2.0, 0.0, 1.0, 3.0], [3.0, 0.0, 5.0, 1.0])) == [0.0, 1.0, 2.0, 3.0]
+    end
+
+    @testset "  BLQ label through nca(...)                          " begin
+        df = DataFrame(Time = [0.0, 1.0, 2.0, 3.0, 4.0], C = ["BLQ", "10", "5", "2", "BLQ"])
+        # Review: nca(...) does not pass blq to pkimport, the keyword goes to
+        # nca! and is ignored, so the labels become missing
+        @test isequal(MetidaNCA.getobs(MetidaNCA.nca(df, :Time, :C; blq = "BLQ", warn = false).data)[1], NaN)
+    end
+
+    @testset "  BLQ and missing in the analysis                     " begin
+        tn = [0.0, 0.5, 1.0, 2.0, 4.0, 6.0, 8.0, 12.0]
+        cn = [0.0, 5.0, 12.0, 10.0, 6.0, 3.5, 2.0, 1.0]
+        # without a limit rule nca! treats BLQ and missing alike: skipped
+        # before the first measurable value, interpolated between measurable
+        # values, dropped after the last one
+        for pos in (1, 5, 8)
+            cb = Vector{Union{Missing, Float64}}(cn); cb[pos] = NaN
+            cm = Vector{Union{Missing, Float64}}(cn); cm[pos] = missing
+            rb = MetidaNCA.nca!(MetidaNCA.pkimport(tn, cb))
+            rm_ = MetidaNCA.nca!(MetidaNCA.pkimport(tn, cm))
+            for p in (:AUClast, :AUCall, :Cmax, :Tlast, :Kel)
+                @test isequal(rb[p], rm_[p])
+            end
+        end
+        # the nan step of a limit rule replaces BLQ and missing alike, the
+        # lloq step changes numbers only, rm removes BLQ and missing
+        #=
+        # pkimport not accept limitrule
+        c  = Union{Missing, String}["BLQ", "10", missing, "5", "2", "BLQ"]
+        tl = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+        s1 = MetidaNCA.pkimport(tl, c; blq = "BLQ", warn = false, limitrule = MetidaNCA.LimitRule(replace_blq = true, btmax = 0.0, atmax = NaN))
+        @test obsof(s1) == [0.0, 10.0, 0.0, 5.0, 2.0, 0.0]
+        s2 = MetidaNCA.pkimport(tl, c; blq = "BLQ", warn = false,
+                                limitrule = MetidaNCA.LimitRule(lloq = 2.0, btmax = 0.0, atmax = NaN))
+        @test isequal(obsof(s2), [NaN, 10.0, missing, 5.0, NaN, NaN])
+        s3 = MetidaNCA.pkimport(tl, c; blq = "BLQ", warn = false,
+                                limitrule = MetidaNCA.LimitRule(nan = 0.0, lloq = 1.0, btmax = 0.0, atmax = NaN))
+        @test isequal(obsof(s3), [0.0, 10.0, NaN, 5.0, 2.0, NaN])
+        s4 = MetidaNCA.pkimport(tl, c; blq = "BLQ", warn = false, limitrule = MetidaNCA.LimitRule(rm = true))
+        @test obsof(s4) == [10.0, 5.0, 2.0]
+        @test MetidaNCA.gettime(s4) == [1.0, 3.0, 4.0]
+        =#
     end
 end
 

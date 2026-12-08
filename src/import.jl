@@ -6,110 +6,41 @@ function nonunique(v)
 end
 
 
+
 parse_gkw(s::String) = [Symbol(s)]
 parse_gkw(s::Symbol) = [s]
 parse_gkw(s::AbstractVector{<:AbstractString}) = Symbol.(s)
 parse_gkw(s::AbstractVector{Symbol}) = s
 
-function floatparse(data::Missing, warn) 
-    warn && @warn "Value $data parsed as `NaN`"
-    return NaN
-end
 
-function floatparse(data::Nothing, warn) 
-    warn && @warn "Value $data parsed as `NaN`"
-    return NaN
-end
+checkblq(blq::AbstractFloat)  = isnan(blq) ? NaN : error("Wrong BLQ value: $blq")
+checkblq(blq::AbstractString) = blq == "NaN" ? NaN : blq
+checkblq(::Nothing)           = nothing
+checkblq(blq)                 = error("Wrong BLQ value: $blq")
 
-floatparse(data::AbstractFloat, ::Any) = data
+obsvalue(x::Number, ::AbstractFloat)             = float(x)
+obsvalue(x::Number, ::Any)                       = (y = float(x); isnan(y) ? missing : y)
+obsvalue(s::AbstractString, blq::AbstractString) = s == blq ? NaN : obsvalue(tryparse(Float64, s), blq)
+obsvalue(s::AbstractString, blq)                 = obsvalue(tryparse(Float64, s), blq)
+obsvalue(::Any, ::Any)                           = missing
 
-function floatparse(data::AbstractString, warn) 
-    tp = tryparse(Float64, data)
-    warn && isnothing(tp) && @warn "Value $data parsed as `NaN`"
-    floatparse(tp, false) 
-end
-function floatparse(data::Int, warn)
-    float(data) 
-end
-#=
-function floatparse(data, warn)
-    if !isa(data, AbstractFloat) && !ismissing(data)
-        if isa(data, AbstractString)
-            tp =  tryparse(Float64, data)
-            if isnothing(tp)
-                warn && @warn "Value $data parsed as `NaN`"
-                return NaN
-            else
-                return tp
-            end
-        else
-            try
-                return float(data)
-            catch
-                return NaN
-            end
-        end
-    elseif ismissing(data)
-        return NaN
-    else
-        return data
+# Returns a new vector, `vec` is not changed.
+function checkobsvec(vec::AbstractVector, warn, blq)
+    b = checkblq(blq)
+    T = nonmissingtype(eltype(vec))
+    if warn
+        T !== Union{} && T <: Integer && @warn "Concentration values transformed to float."
+        T <: Number || @warn "Some concentration values maybe not a number, try to fix."
     end
-end
-=#
-
-#=
-function floatparse(data::AbstractVector)
-    v = Vector{Float64}(undef, length(data))
-    @inbounds for i = 1:length(data)
-        if !isa(data[i], AbstractFloat) && !ismissing(data[i])
-            if isa(data[i], AbstractString)
-                try
-                    v[i] = parse(Float64, data[i])
-                catch
-                    v[i] = NaN
-                end
-            else
-                try
-                    v[i] = float(data[i])
-                catch
-                    v[i] = NaN
-                end
-            end
-        elseif ismissing(data[i])
-            v[i] = NaN
-        else
-            v[i] = data[i]
+    out = [obsvalue(x, b) for x in vec]
+    if warn && !(T <: Number)
+        for (x, y) in zip(vec, out)
+            ismissing(y) && !ismissing(x) && !(x isa Number) && @warn "Value $x parsed as missing"
         end
     end
-    identity.(v)
-end
-=#
-#=
-Check element type of time column
-Check element type of observation / concentration column
-return new arrays
-=#
-function checkobsvec(vec::AbstractVector{<: Union{Number, Missing}}, warn) 
-    return vec
-end
-#=
-function checkobsvec(vec::AbstractVector{Union{<: AbstractFloat, Missing}}, warn) 
-    return vec
+    return out
 end
 
-function checkobsvec(vec::AbstractVector{<: AbstractFloat}, warn) 
-    return vec
-end
-=#
-function checkobsvec(vec::AbstractVector{<: Union{Integer, Missing}}, warn)
-    warn && @warn "Concentration values transformed to float."
-    return float.(vec)
-end
-function checkobsvec(vec::AbstractVector, warn)
-    warn && @warn "Some concentration values maybe not a number, try to fix."
-    rvec = floatparse.(vec, warn)
-    return rvec
-end
 
 function checktimevec(vec::AbstractVector)
     timevals = identity.(vec)
@@ -117,10 +48,10 @@ function checktimevec(vec::AbstractVector)
     return timevals
 end
 
-function checkvalues!(timevals_sp, obsvals; warn = true)
+function checkvalues!(timevals_sp, obsvals; warn = true, blq = NaN)
     timevals = checktimevec(timevals_sp)
     
-    obsvals = checkobsvec.(obsvals, warn)
+    obsvals = checkobsvec.(obsvals, warn, blq)
     
     timevals, obsvals
 end
@@ -150,7 +81,7 @@ Import PK data from table `data`.
 * `sort` - subject sorting columns.
 
 keywords:
-
+* `blq` - BLQ value, can be only NaN or string values, by default  blq = NaN;
 * `elimrange` - set elimination range settings;
 * `dosetime` - set dose and dose time, by default dosetime = 0, dose is `NaN`;
 * `limitrule` - apply limitrule to subject;
@@ -160,20 +91,25 @@ keywords:
 
 !!! note
 
-    If time column have non-unique values - last pair time-concentration will be used.
+    BLQ replacement:
+    1. `NaN` - internal representation of BLQ value
+    2. If `blq` is string and values is string - replace "NaN" -> "missing" then "blq" -> NaN
+    2. If `blq` is string and values is not string - replace "NaN" -> "missing" then "blq" -> NaN
+    
 
 
 See also: [`ElimRange`](@ref), [`DoseTime`](@ref), [`LimitRule`](@ref).
 """
 function pkimport(data, time, obs, sort;
+    blq = NaN,
     covars = [],
     elimrange = ElimRange(), 
     dosetime = nothing, 
-    limitrule::Union{Nothing, LimitRule} = nothing, 
     warn = true, 
-    checktime = true,
     nutcfunk = last,
     units::Union{Nothing, NCAUnits} = nothing)
+
+    checkblq(blq)
     
     sort = parse_gkw(sort)
     obs  = parse_gkw(obs)
@@ -208,42 +144,17 @@ function pkimport(data, time, obs, sort;
         v = d[k]
         timevals = view(timec, v)
 
-        if checktime && !allunique(timevals)
-            
-            #concvals = concc[v]
-            obsvals = [Tables.getcolumn(data, y)[v] for y in obs]
-
+        if  !allunique(timevals)
             nuv      = nonunique(timevals) # non unique values
-            warn && @warn "Subject: $k, Not all time values is unique ($nuv), function '$(nutcfunk)' used to get observation!"
-            # maybe it should be optimized
-            delinds = Int[]
-            for nu in nuv
-                nuvinds = findall(x -> x == nu, timevals)   # non unique indexex
-                for ov in obsvals
-                    ov[first(nuvinds)] = nutcfunk(view(ov, nuvinds)) # replace first nu value with result of nutcfunk
-                end
-                append!(delinds, view(nuvinds, 2:length(nuvinds)))
-            end
-            sort!(delinds)
-            deleteat!(v, delinds)
-
-            for ov in obsvals
-                deleteat!(ov, delinds)  
-            end
-            timevals = view(timec, v)
-            spt      = sortperm(timevals)
-            for ov in obsvals
-                permute!(ov, spt)
-            end
-            permute!(v, spt)
-            timevals_spv = view(timec, v)
-        else
-            permute!(v, sortperm(timevals))
-            timevals_spv = view(timec, v)
-            obsvals      = [Tables.getcolumn(data, y)[v] for y in obs]
+            error("Subject: $k, Not all time values is unique ($nuv)!")
         end
 
-        timevals_sp, obsvals = checkvalues!(timevals_spv, obsvals; warn = warn)
+        permute!(v, sortperm(timevals))
+        timevals_spv = view(timec, v)
+        obsvals_spv  = [view(Tables.getcolumn(data, y), v) for y in obs]
+        
+
+        timevals_sp, obsvals_sp = checkvalues!(timevals_spv, obsvals_spv; warn = warn, blq = blq)
 
         if length(covars) > 0
             covars_v = (; zip(covars, [makecovariate(Tables.getcolumn(data, y)[v]) for y in covars])...)
@@ -251,13 +162,11 @@ function pkimport(data, time, obs, sort;
             covars_v = nothing
         end
  
-        sdata[i] = PKSubject(timevals_sp, (; zip(obs, obsvals)...), covars_v, elimrange,  dosetime_, Dict(sort .=> k))
+        sdata[i] = PKSubject(timevals_sp, (; zip(obs, obsvals_sp)...), covars_v, elimrange,  dosetime_, Dict(sort .=> k))
         i += one(Int)
     end
     ds = DataSet(identity.(sdata))
-    if !isnothing(limitrule)
-        applylimitrule!(ds, limitrule)
-    end
+
     if !(isnothing(units)) ds.metadata[:units] = units end
     return ds
 end
@@ -268,12 +177,16 @@ end
 
 Import PK data from tabular data `data`, `time` - time column, `obs` - concentration column.
 """
-function pkimport(data, time, obs; elimrange = ElimRange(), dosetime = nothing, id = Dict{Symbol, Any}(), limitrule::Union{Nothing, LimitRule} = nothing, warn = true)
+function pkimport(data, time, obs; 
+    blq = NaN, elimrange = ElimRange(), dosetime = nothing, id = Dict{Symbol, Any}(), warn = true)
+    
+    checkblq(blq)
+    
     obs   = parse_gkw(obs)
 
     obsvals = [copy(Tables.getcolumn(data, y)) for y in obs]
 
-    timevals, obsvals = checkvalues!(Tables.getcolumn(data, time), obsvals; warn = warn)
+    timevals, obsvals = checkvalues!(Tables.getcolumn(data, time), obsvals; warn = warn, blq = blq)
     
     dosetime_ = makedosetimevec(dosetime, zero(eltype(timevals)))
 
@@ -295,9 +208,7 @@ function pkimport(data, time, obs; elimrange = ElimRange(), dosetime = nothing, 
     end
 
     pks = PKSubject(timevals, (; zip(obs, obsvals)...), elimrange,  dosetime_, id)
-    if !isnothing(limitrule)
-        applylimitrule!(pks, limitrule)
-    end
+
     pks
 end
 """
@@ -312,11 +223,14 @@ end
 Import PK data from time vector `time` and concentration vector `obs`.
 
 """
-function pkimport(time, obs; obsname = NCARESOBS, elimrange = ElimRange(), dosetime = nothing, id = Dict{Symbol, Any}(), limitrule::Union{Nothing, LimitRule} = nothing, warn = true)
+function pkimport(time, obs; 
+    blq = NaN, obsname = NCARESOBS, elimrange = ElimRange(), dosetime = nothing, id = Dict{Symbol, Any}(), warn = true)
     
+    checkblq(blq)
+
     timevals = checktimevec(time)
    
-    obsvals  = checkobsvec(copy(obs), warn)
+    obsvals  = checkobsvec(copy(obs), warn, blq)
 
     dosetime_ = makedosetimevec(dosetime, zero(eltype(timevals)))
 
@@ -336,9 +250,7 @@ function pkimport(time, obs; obsname = NCARESOBS, elimrange = ElimRange(), doset
         end
     end
     pks = PKSubject(timevals, NamedTuple{(obsname,)}((obsvals,)), elimrange, dosetime_, id)
-    if !isnothing(limitrule)
-        applylimitrule!(pks, limitrule)
-    end
+
     pks
 end
 
@@ -420,7 +332,13 @@ Import urine PK data from time vectors:
 * `conc` - concentrations;
 * `vol` - volumes.
 """
-function upkimport(stime, etime, conc, vol; elimrange = ElimRange(), dosetime = nothing, id = Dict{Symbol, Any}(), warn = true)
+function upkimport(stime, etime, conc, vol;
+    blq = NaN, 
+    elimrange = ElimRange(), 
+    dosetime = nothing, 
+    id = Dict{Symbol, Any}(), 
+    warn = true)
+
     any(isnanormissing, stime) && error("Some Start Time values is NaN or Missing!")
     any(isnanormissing, etime) && error("Some End Time values is NaN or Missing!")
     timeranges = collect(zip(stime, etime))
@@ -473,13 +391,16 @@ Keywords:
 * `warn` - warning supress if `false`.
 
 """
-function pdimport(data, time, obs, sort; bl = 0, th = 0, dosetime::Union{Nothing, DoseTime} = nothing, limitrule::Union{Nothing, LimitRule} = nothing, warn = true)
+function pdimport(data, time, obs, sort; 
+    blq = nothing, 
+    bl = 0, 
+    th = 0, 
+    dosetime::Union{Nothing, DoseTime} = nothing, 
+    warn = true)
     
     sort = parse_gkw(sort)
 
     Tables.istable(data) || error("Data not a table!")
-
-    
 
     cols   = Tables.columns(data)
     cdata  = Tuple(Tables.getcolumn(cols, y) for y in sort)
@@ -501,35 +422,18 @@ function pdimport(data, time, obs, sort; bl = 0, th = 0, dosetime::Union{Nothing
         timevals = timec[v]
         obsvals  = obsc[v]
 
-        if !allunique(timevals)
-
-            nuv = nonunique(timevals)
-            warn && @warn "Not all time values is unique ($nuv), last observation used! ($k)"
-
-            nuvinds = findall(x -> x == first(nuv), timevals)
-            resize!(nuvinds, length(nuvinds) - 1)
-            if length(nuv) > 1
-                for cnt = 2:length(nuv)
-                    nuvinds_ = findall(x -> x == nuv[cnt], timevals)
-                    resize!(nuvinds_, length(nuvinds_) - 1)
-                    append!(nuvinds, nuvinds_)
-                end
-            end
-            sort!(nuvinds)
-            deleteat!(v, nuvinds)
-            timevals = view(timec, v)
-            obsvals = view(obsc, v)
+        if  !allunique(timevals)
+            nuv      = nonunique(timevals) # non unique values
+            error("Subject: $k, Not all time values is unique ($nuv)!")
         end
         sp = sortperm(timevals)
         timevals_spv = checktimevec(view(timevals, sp))
-        obsvals_spv  = checkobsvec(obsvals[sp], warn)
+        obsvals_spv  = checkobsvec(obsvals[sp], warn, blq)
         sdata[i]     = PDSubject(timevals_spv, obsvals_spv, bl, th, dosetime, Dict(sort .=> k))
         i += one(Int)
     end
     ds = DataSet(identity.(sdata))
-    if !isnothing(limitrule)
-        applylimitrule!(ds, limitrule)
-    end
+
     ds
 end
 
@@ -540,14 +444,17 @@ end
 
 Import PD data from tabular data `data`, `time` - time column, `obs` - observations column.
 """
-function pdimport(data, time, obs; bl = 0, th = 0, id = Dict{Symbol, Any}(), limitrule::Union{Nothing, LimitRule} = nothing, warn = true)
+function pdimport(data, time, obs; blq = nothing, bl = 0, th = 0, id = Dict{Symbol, Any}(), warn = true)
 
     timevals = checktimevec(Tables.getcolumn(data, time))
-    obsvals  = checkobsvec(copy(Tables.getcolumn(data, obs)), warn)
+    obsvals  = checkobsvec(copy(Tables.getcolumn(data, obs)), warn, blq)
+
+    spt = sortperm(timevals)
+    permute!(obsvals, spt)
+    permute!(timevals, spt)
+
     pds = PDSubject(timevals, obsvals, bl, th,  id)
-    if !isnothing(limitrule)
-        applylimitrule!(pds, limitrule)
-    end
+
     pds
 end
 """
@@ -559,12 +466,15 @@ end
 
 Import PD data from time vector `time` and observations vector `obs`.
 """
-function pdimport(time, obs; bl = 0, th = 0, id = Dict{Symbol, Any}(), limitrule::Union{Nothing, LimitRule} = nothing, warn = true)
+function pdimport(time, obs; blq = nothing, bl = 0, th = 0, id = Dict{Symbol, Any}(), warn = true)
     timevals = checktimevec(time)
-    obsvals  = checkobsvec(copy(obs), warn)
+    obsvals  = checkobsvec(copy(obs), warn, blq)
+
+    spt = sortperm(timevals)
+    permute!(obsvals, spt)
+    permute!(timevals, spt)
+
     pds = PDSubject(timevals, obsvals, bl, th,  id)
-    if !isnothing(limitrule)
-        applylimitrule!(pds, limitrule)
-    end
+
     pds
 end

@@ -20,8 +20,8 @@ function Base.show(io::IO, obj::DoseTime)
     end
 end
 
-function strelimrangetype(::ElimRange{:time}) return "Time values" end
-function strelimrangetype(::ElimRange{:point}) return "Points" end
+function strelimrangetype(::ElimRange) return "Time values" end
+
 function Base.show(io::IO, obj::ElimRange)
     print(io, "Automatic $(obj.kelauto); Elimination range ($(strelimrangetype(obj))): $(obj.kelstart) - $(obj.kelend) ")
     if length(obj.kelexcl) > 0
@@ -75,15 +75,17 @@ function Base.show(io::IO, obj::PKSubject)
     end
     println(io,  obj.kelrange)
   
+    nums = collect(1:length(obj))
+
     if obsnumber(obj) == 1
         if getfirstkey(obj) == NCARESOBS 
             ylabel = :Observations
         else
             ylabel = getfirstkey(obj)
         end
-        PrettyTables.pretty_table(io, metida_table(obj.time, getobs(obj); names = (:Time, ylabel)); tf = PrettyTables.tf_compact)
+        PrettyTables.pretty_table(io, metida_table(nums, obj.time, getobs(obj); names = (:N, :Time, ylabel)); tf = PrettyTables.tf_compact)
     else
-        PrettyTables.pretty_table(io, metida_table(obj.time, obj.obs...; names = append!([:Time], keys(obj.obs))); tf = PrettyTables.tf_compact)
+        PrettyTables.pretty_table(io, metida_table(nums, obj.time, obj.obs...; names = append!([:N, :Time], keys(obj.obs))); tf = PrettyTables.tf_compact)
     end
 
 end
