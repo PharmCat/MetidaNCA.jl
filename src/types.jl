@@ -77,9 +77,22 @@ mutable struct ElimRange{T}
         end
         ElimRange(kelstart, kelend, kelauto, kelexcl)
     end
-    function ElimRange(;kelstart::T = 0, kelend::T = 0, kelauto::Bool = true, kelexcl::Union{Vector{T}, Nothing} = nothing) where T
+    function ElimRange(kelstart::T, kelend::T, kelexcl::Vector{T})::ElimRange where T
+        if kelstart < kelend
+            kelauto = false
+        else
+            kelauto = true
+        end
+        ElimRange(kelstart, kelend, kelauto, kelexcl)
+    end
+    function ElimRange(kelstart, kelend, kelauto, kelexcl::Vector{T})::ElimRange where T
+        ElimRange(T(kelstart), T(kelend), kelauto, kelexcl)
+    end
+    function ElimRange(;kelstart = zero(Float64), kelend = zero(Float64), kelauto::Bool = true, kelexcl = nothing) 
         if isnothing(kelexcl) 
-            kelexcl = T[]
+            kelexcl = Float64[]
+        elseif kelexcl isa AbstractVector{Integer}
+            kelexcl = float.(kelexcl)
         end
         ElimRange(kelstart, kelend, kelauto, kelexcl)
     end

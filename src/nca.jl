@@ -317,6 +317,7 @@ end
 
 # 3
 # Elimination, TlastN, Tlast
+# obs_cp should not include NaN or Missing!
 function step_3_elim!(result, data, adm, tmaxn, time_cp::AbstractVector{T}, obs_cp::AbstractVector{O}, keldata, kelrange) where T where O
     resize!(keldata)
 

@@ -75,15 +75,17 @@ function Base.show(io::IO, obj::PKSubject)
     end
     println(io,  obj.kelrange)
   
+    nums = collect(1:length(obj))
+
     if obsnumber(obj) == 1
         if getfirstkey(obj) == NCARESOBS 
             ylabel = :Observations
         else
             ylabel = getfirstkey(obj)
         end
-        PrettyTables.pretty_table(io, metida_table(obj.time, getobs(obj); names = (:Time, ylabel)); tf = PrettyTables.tf_compact)
+        PrettyTables.pretty_table(io, metida_table(nums, obj.time, getobs(obj); names = (:N, :Time, ylabel)); tf = PrettyTables.tf_compact)
     else
-        PrettyTables.pretty_table(io, metida_table(obj.time, obj.obs...; names = append!([:Time], keys(obj.obs))); tf = PrettyTables.tf_compact)
+        PrettyTables.pretty_table(io, metida_table(nums, obj.time, obj.obs...; names = append!([:N, :Time], keys(obj.obs))); tf = PrettyTables.tf_compact)
     end
 
 end
