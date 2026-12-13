@@ -2222,6 +2222,22 @@ end
         @test MetidaNCA.minconc(subj) >= 0
         @test MetidaNCA.maxconc(subj) > 0
     end
+
+    @testset "  dose time other than zero                           " begin
+        t  = [0.0, 1.0, 2.0, 4.0, 8.0, 12.0, 24.0]
+        c  = [0.0, 5.0, 8.0, 6.0, 4.0, 2.5, 0.8]
+        r0 = MetidaNCA.nca(t, c; dosetime = MetidaNCA.DoseTime(dose = 100.0, time = 0.0), adm = :ev, calcm = :lint, partials = [(20.0, 30.0)], prtext = :extr)
+        r1 = MetidaNCA.nca(t .+ 100.0, c; dosetime = MetidaNCA.DoseTime(dose = 100.0, time = 100.0), adm = :ev, calcm = :lint, partials = [(120.0, 130.0)], prtext = :extr)
+        @test r0[:AUMCinf] ≈ r0[:AUMClast] + 24.0 * r0[:Clast] / r0[:Kel] + r0[:Clast] / r0[:Kel]^2
+        for p in (:AUMCinf, :AUMCinf_pred, :MRTinf, :MRTinf_pred)
+            @test r1[p] ≈ r0[p]
+        end
+        @test r1[Symbol("AUC_120.0_130.0")] ≈ r0[Symbol("AUC_20.0_30.0")]
+        l0 = MetidaNCA.nca(t, c; dosetime = MetidaNCA.DoseTime(dose = 100.0, time = 0.0), adm = :ev, calcm = :luldt, partials = [(4.0, 8.0)])
+        l1 = MetidaNCA.nca(t .+ 100.0, c; dosetime = MetidaNCA.DoseTime(dose = 100.0, time = 100.0), adm = :ev, calcm = :luldt, partials = [(104.0, 108.0)])
+        @test l0[Symbol("AUC_4.0_8.0")] ≈ 4 * (6 - 4) / log(6 / 4)
+        @test l1[Symbol("AUC_104.0_108.0")] ≈ l0[Symbol("AUC_4.0_8.0")]
+    end
 end
 
 # Import policy: NaN is BLQ, anything that is not a number is missing, the

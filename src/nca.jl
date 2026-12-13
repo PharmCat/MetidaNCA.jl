@@ -792,8 +792,8 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
         result[:AUCinf]          = result[:AUClast] + result[:Clast] / result[:Kel]
         result[:AUCinf_pred]     = result[:AUClast] + result[:Clast_pred] / result[:Kel]
         result[:AUCpct]          = (result[:AUCinf] - result[:AUClast]) / result[:AUCinf] * 100
-        result[:AUMCinf]         = result[:AUMClast] + result[:Tlast] * result[:Clast] / result[:Kel] + result[:Clast] / result[:Kel] ^ 2
-        result[:AUMCinf_pred]    = result[:AUMClast] + result[:Tlast] * result[:Clast_pred] / result[:Kel] + result[:Clast_pred] / result[:Kel] ^ 2
+        result[:AUMCinf]         = result[:AUMClast] + (result[:Tlast] - used_dosetime_time) * result[:Clast] / result[:Kel] + result[:Clast] / result[:Kel] ^ 2
+        result[:AUMCinf_pred]    = result[:AUMClast] + (result[:Tlast] - used_dosetime_time) * result[:Clast_pred] / result[:Kel] + result[:Clast_pred] / result[:Kel] ^ 2
         result[:MRTinf]          = result[:AUMCinf] / result[:AUCinf]
         result[:MRTinf_pred]     = result[:AUMCinf_pred] / result[:AUCinf_pred]
         if used_dosetime_dose > zero(used_dosetime_dose)
@@ -875,6 +875,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
     end
     #partials
     if !isnothing(partials)
+        ptmax = result[:Tmax] - used_dosetime_time
         for prt in partials
             stime = prt[1]
             etime = prt[2]
@@ -892,21 +893,21 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
             firstpart = zeroauc
             lastpart  = zeroauc
             if stime < time_cp[firstp]
-                firstpartc = interpolate(time_cp[firstp - 1], time_cp[firstp], stime, obs_cp[firstp - 1], obs_cp[firstp], intpm,  stime > result[:Tmax])
-                firstpart += aucpart(stime, time_cp[firstp], firstpartc, obs_cp[firstp], calcm, stime > result[:Tmax])
+                firstpartc = interpolate(time_cp[firstp - 1], time_cp[firstp], stime, obs_cp[firstp - 1], obs_cp[firstp], intpm,  stime > ptmax)
+                firstpart += aucpart(stime, time_cp[firstp], firstpartc, obs_cp[firstp], calcm, stime > ptmax)
                 #println("firstpartc = $firstpartc , firstpart = $firstpart")
             end
             if etime == time_cp[lastp]
                 lastpartc = zero(O)
             elseif etime > time_cp[lastp] && etime < last(time_cp) # if last time > etime -> interpolation
-                lastpartc  = interpolate(time_cp[lastp], time_cp[lastp + 1], etime, obs_cp[lastp], obs_cp[lastp + 1], intpm,  time_cp[lastp] > result[:Tmax])
-                lastpart +=  aucpart(time_cp[lastp], etime, obs_cp[lastp], lastpartc, calcm, time_cp[lastp] > result[:Tmax])
+                lastpartc  = interpolate(time_cp[lastp], time_cp[lastp + 1], etime, obs_cp[lastp], obs_cp[lastp + 1], intpm,  time_cp[lastp] > ptmax)
+                lastpart +=  aucpart(time_cp[lastp], etime, obs_cp[lastp], lastpartc, calcm, time_cp[lastp] > ptmax)
                 #println("lastpartc = $lastpartc , lastpart = $lastpart")
             elseif etime > time_cp[lastp] && prtext == :last
                 lastpartc = zero(O)
             elseif etime > time_cp[lastp] && prtext == :extr && !isnan(result[:Kel])
-                lastpartc = exp(result[:LZint] + result[:LZ] * etime)
-                lastpart += aucpart(time_cp[lastp], etime, obs_cp[end], lastpartc, calcm, time_cp[lastp] > result[:Tmax])
+                lastpartc = exp(result[:LZint] + result[:LZ] * (etime + used_dosetime_time))
+                lastpart += aucpart(time_cp[lastp], etime, obs_cp[end], lastpartc, calcm, time_cp[lastp] > ptmax)
             else
                 lastpartc = NaN
                 lastpart += lastpartc
@@ -917,7 +918,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
             if firstp != lastp
                 aucpartn = lastp - firstp
                 for i = 1:aucpartn
-                    aucpartial += aucpart(time_cp[firstp + i - 1], time_cp[firstp + i], obs_cp[firstp + i - 1], obs_cp[firstp + i], calcm, time_cp[firstp + i - 1] >= result[:Tmax])
+                    aucpartial += aucpart(time_cp[firstp + i - 1], time_cp[firstp + i], obs_cp[firstp + i - 1], obs_cp[firstp + i], calcm, time_cp[firstp + i - 1] >= ptmax)
                     #println("first = $(firstp + i - 1) , scns = $(firstp + i) , aucpartial = $aucpartial")
                 end
             end
