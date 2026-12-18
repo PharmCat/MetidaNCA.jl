@@ -8,8 +8,12 @@ Apply rule to PK subject .
 
 * STEP 2: if `drop_missing` drop all missing values;
 """
-function applylimitrule!(data::Union{PKSubject, PDSubject}, rule::LimitRule)
+function applylimitrule!(data::PKSubject, rule::LimitRule)
     if rule.drop_missing && length(getfield(data, :obs)) != 1 error("Can't remove observations if multiple data provided.") end
+    applylimitrule!(data.time, getobs(data), rule)
+    data
+end
+function applylimitrule!(data::PDSubject, rule::LimitRule)
     applylimitrule!(data.time, getobs(data), rule)
     data
 end

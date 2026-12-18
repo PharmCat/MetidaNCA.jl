@@ -129,7 +129,7 @@ end
 function linpredict(a₁, a₂, ax, b₁, b₂)
     return (ax - a₁) / (a₂ - a₁)*(b₂ - b₁) + b₁
 end
-
+#=
 function slope(x::AbstractVector{X}, y::AbstractVector{Y}; funk::Function = identity) where X where Y
     XYT = promote_type(X, Y)
     if length(x) != length(y) throw(ArgumentError("Unequal vector length!")) end
@@ -152,6 +152,40 @@ function slope(x::AbstractVector{X}, y::AbstractVector{Y}; funk::Function = iden
     a   = (n * Σxy - Σx * Σy)/(n * Σx2 - Σx^2)
     b   = (Σy * Σx2 - Σx * Σxy)/(n * Σx2 - Σx^2)
     r2  = (n * Σxy - Σx * Σy)^2/((n * Σx2 - Σx^2)*(n * Σy2 - Σy^2))
+
+    n > 2 ? ar  = 1 - (1 - r2)*(n - 1)/(n - 2) : ar = NaN
+
+    return a, b, r2, ar, n
+end
+=#
+# Двухпроходная центрированная схема
+
+function slope(x::AbstractVector{X}, y::AbstractVector{Y}; funk::Function = identity) where X where Y
+    XYT = promote_type(X, Y)
+    if length(x) != length(y) throw(ArgumentError("Unequal vector length!")) end
+    n   = length(x)
+    if n < 2 throw(ArgumentError("n < 2!")) end
+    Σx  = zero(X)
+    Σy  = zero(Y)
+    @inbounds for i = 1:n
+        Σx += x[i]
+        Σy += funk(y[i])
+    end
+    x̄ = Σx/n
+    ȳ = Σy/n
+    Σxy = zero(XYT)
+    Σx2 = zero(X)
+    Σy2 = zero(Y)
+    @inbounds for i = 1:n
+        Δx = x[i] - x̄
+        Δy = funk(y[i]) - ȳ
+        Σxy += Δx * Δy
+        Σx2 += Δx^2
+        Σy2 += Δy^2
+    end
+    a   = Σxy/Σx2
+    b   = ȳ - a*x̄
+    r2  = Σxy^2/(Σx2*Σy2)
 
     n > 2 ? ar  = 1 - (1 - r2)*(n - 1)/(n - 2) : ar = NaN
 
@@ -368,7 +402,7 @@ function step_3_elim!(result, data, adm, tmaxn, time_cp::AbstractVector{T}, obs_
             return step_3_elim!(result, data, adm, tmaxn, time_cp, obs_cp, keldata, kelrange)
         end
         etimep = getetimep(time, time_cp, kelrange) 
-        if isnothing(stimep)
+        if isnothing(etimep)
             @warn "End-time not found - automatic kel calclation used."
             kelrange.kelauto = true
             return step_3_elim!(result, data, adm, tmaxn, time_cp, obs_cp, keldata, kelrange) 
@@ -692,7 +726,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
     # Get last concentration
     if length(einds) > 0
         for ei in einds
-            if ei ∉ kelrange.kelexcl push!(kelrange.kelexcl, ei) end
+            if ei ∉ kelrange.kelexcl push!(kelrange.kelexcl, time_cp[ei]) end
         end
         sort!(kelrange.kelexcl)
         if kelrange.kelstart in kelrange.kelexcl || kelrange.kelend in kelrange.kelexcl
@@ -779,37 +813,41 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
     if  length(keldata) > 0
         #data.keldata             = keldata
         rsqn                     = bestkelint(keldata)
-        result[:ARsq]            = keldata.ar[rsqn]
-        result[:Rsq]             = keldata.r[rsqn]
-        #kel                      = abs(keldata.a[rsqn])
-        result[:Kel]             = abs(keldata.a[rsqn]) / oneunit(T)
-        result[:LZ]              = keldata.a[rsqn]
-        result[:LZint]           = keldata.b[rsqn]
-        result[:Rsqn]            = rsqn
-        result[:NpLZ]            = keldata.n[rsqn]
-        result[:Clast_pred]      = exp(result[:LZint] + result[:LZ] * tlast) * oneunit(O)
-        result[:HL]              = LOG2 / result[:Kel]
-        result[:AUCinf]          = result[:AUClast] + result[:Clast] / result[:Kel]
-        result[:AUCinf_pred]     = result[:AUClast] + result[:Clast_pred] / result[:Kel]
-        result[:AUCpct]          = (result[:AUCinf] - result[:AUClast]) / result[:AUCinf] * 100
-        result[:AUMCinf]         = result[:AUMClast] + result[:Tlast] * result[:Clast] / result[:Kel] + result[:Clast] / result[:Kel] ^ 2
-        result[:AUMCinf_pred]    = result[:AUMClast] + result[:Tlast] * result[:Clast_pred] / result[:Kel] + result[:Clast_pred] / result[:Kel] ^ 2
-        result[:MRTinf]          = result[:AUMCinf] / result[:AUCinf]
-        result[:MRTinf_pred]     = result[:AUMCinf_pred] / result[:AUCinf_pred]
-        if used_dosetime_dose > zero(used_dosetime_dose)
-            if adm == :iv
-                result[:Vz]              = used_dosetime_dose / result[:AUCinf] / result[:Kel]
-                result[:Vz_pred]         = used_dosetime_dose / result[:AUCinf_pred] / result[:Kel]
-                result[:Cl]              = used_dosetime_dose / result[:AUCinf]
-                result[:Cl_pred]         = used_dosetime_dose / result[:AUCinf_pred]
-                result[:Vss]             = result[:Cl] * result[:MRTinf]
-                result[:Vss_pred]        = result[:Cl_pred] * result[:MRTinf_pred]
-            elseif adm == :ev
-                result[:Vz_F]              = used_dosetime_dose / result[:AUCinf] / result[:Kel]
-                result[:Vz_F_pred]         = used_dosetime_dose / result[:AUCinf_pred] / result[:Kel]
-                result[:Cl_F]              = used_dosetime_dose / result[:AUCinf]
-                result[:Cl_F_pred]         = used_dosetime_dose / result[:AUCinf_pred]
+        if keldata.a[rsqn] < zero(eltype(keldata.a)) 
+            result[:ARsq]            = keldata.ar[rsqn]
+            result[:Rsq]             = keldata.r[rsqn]
+            #kel                      = abs(keldata.a[rsqn])
+            result[:Kel]             = abs(keldata.a[rsqn]) / oneunit(T)
+            result[:LZ]              = keldata.a[rsqn]
+            result[:LZint]           = keldata.b[rsqn]
+            result[:Rsqn]            = rsqn
+            result[:NpLZ]            = keldata.n[rsqn]
+            result[:Clast_pred]      = exp(result[:LZint] + result[:LZ] * tlast) * oneunit(O)
+            result[:HL]              = LOG2 / result[:Kel]
+            result[:AUCinf]          = result[:AUClast] + result[:Clast] / result[:Kel]
+            result[:AUCinf_pred]     = result[:AUClast] + result[:Clast_pred] / result[:Kel]
+            result[:AUCpct]          = (result[:AUCinf] - result[:AUClast]) / result[:AUCinf] * 100
+            result[:AUMCinf]         = result[:AUMClast] + result[:Tlast] * result[:Clast] / result[:Kel] + result[:Clast] / result[:Kel] ^ 2
+            result[:AUMCinf_pred]    = result[:AUMClast] + result[:Tlast] * result[:Clast_pred] / result[:Kel] + result[:Clast_pred] / result[:Kel] ^ 2
+            result[:MRTinf]          = result[:AUMCinf] / result[:AUCinf]
+            result[:MRTinf_pred]     = result[:AUMCinf_pred] / result[:AUCinf_pred]
+            if used_dosetime_dose > zero(used_dosetime_dose)
+                if adm == :iv
+                    result[:Vz]              = used_dosetime_dose / result[:AUCinf] / result[:Kel]
+                    result[:Vz_pred]         = used_dosetime_dose / result[:AUCinf_pred] / result[:Kel]
+                    result[:Cl]              = used_dosetime_dose / result[:AUCinf]
+                    result[:Cl_pred]         = used_dosetime_dose / result[:AUCinf_pred]
+                    result[:Vss]             = result[:Cl] * result[:MRTinf]
+                    result[:Vss_pred]        = result[:Cl_pred] * result[:MRTinf_pred]
+                elseif adm == :ev
+                    result[:Vz_F]              = used_dosetime_dose / result[:AUCinf] / result[:Kel]
+                    result[:Vz_F_pred]         = used_dosetime_dose / result[:AUCinf_pred] / result[:Kel]
+                    result[:Cl_F]              = used_dosetime_dose / result[:AUCinf]
+                    result[:Cl_F_pred]         = used_dosetime_dose / result[:AUCinf_pred]
+                end
             end
+        else
+            result[:Kel] = NaN / oneunit(T)
         end
     else
         result[:Kel] = NaN / oneunit(T)
@@ -876,15 +914,16 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
     #partials
     if !isnothing(partials)
         for prt in partials
-            stime = prt[1]
-            etime = prt[2]
-            if stime <  used_dosetime_time error("Start time can't be less than dose time!") end
-            if etime <  used_dosetime_time error("End time can't be less than dose time!") end
-            if etime <= stime error("End time can't be less or equal start time!") end
-            suffix = "_"*string(stime)*"_"*string(etime)
-            stime = stime - used_dosetime_time
-            etime = etime - used_dosetime_time
-            if etime > last(time_cp) && prtext == :err error("End time can't be greater than last time point ($(last(time_cp)))! Use keyword `prtext=:last` or `prtext=:extr`...") end 
+            stimeobs = prt[1]
+            etimeobs = prt[2]
+            if stimeobs <  used_dosetime_time error("Start time can't be less than dose time!") end
+            if etimeobs <  used_dosetime_time error("End time can't be less than dose time!") end
+            if etimeobs <= stimeobs error("End time can't be less or equal start time!") end
+            suffix = "_"*string(stimeobs)*"_"*string(etimeobs)
+            stime = stimeobs - used_dosetime_time
+            etime = etimeobs - used_dosetime_time
+            if etime > last(time_cp) && prtext == :err error("End time can't be greater than last time point ($(last(time_cp)+used_dosetime_time))! Use keyword `prtext=:last` or `prtext=:extr`...") end
+            if stime > last(time_cp) error("Start time can't be greater than last time point ($(last(time_cp)+used_dosetime_time))!") end 
             #first point
             firstp = findfirst(x -> x >= stime, time_cp)
             #last point
@@ -905,7 +944,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
             elseif etime > time_cp[lastp] && prtext == :last
                 lastpartc = zero(O)
             elseif etime > time_cp[lastp] && prtext == :extr && !isnan(result[:Kel])
-                lastpartc = exp(result[:LZint] + result[:LZ] * etime)
+                lastpartc = exp(result[:LZint] + result[:LZ] * etimeobs) # used non-shifted time
                 lastpart += aucpart(time_cp[lastp], etime, obs_cp[end], lastpartc, calcm, time_cp[lastp] > result[:Tmax])
             else
                 lastpartc = NaN
@@ -1164,17 +1203,23 @@ function nca!(data::UPKSubject{Tuple{S, E}, O, VOL, V}, obs::Symbol = NCARESOBS;
 
     if  length(keldata) > 0
         rsqn                     = bestkelint(keldata)
-        result[:ARsq]            = keldata.ar[rsqn]
-        result[:Rsq]             = keldata.r[rsqn]
-        result[:Kel]             = abs(keldata.a[rsqn]) / oneunit(ttype)
-        result[:LZ]              = keldata.a[rsqn]
-        result[:LZint]           = keldata.b[rsqn]
-        result[:Rsqn]            = rsqn
-        result[:NpLZ]            = keldata.n[rsqn]
-        result[:HL]              = LOG2 / result[:Kel]
+        if keldata.a[rsqn] < zero(eltype(keldata.a)) 
+            result[:ARsq]            = keldata.ar[rsqn]
+            result[:Rsq]             = keldata.r[rsqn]
+            result[:Kel]             = abs(keldata.a[rsqn]) / oneunit(ttype)
+            result[:LZ]              = keldata.a[rsqn]
+            result[:LZint]           = keldata.b[rsqn]
+            result[:Rsqn]            = rsqn
+            result[:NpLZ]            = keldata.n[rsqn]
+            result[:HL]              = LOG2 / result[:Kel]
 
-        result[:AUCinf]          = result[:AUClast] + result[:Rlast] / result[:Kel]
-        result[:AUCpct]          = (result[:AUCinf] - result[:AUClast]) / result[:AUCinf] * 100
+            result[:AUCinf]          = result[:AUClast] + result[:Rlast] / result[:Kel]
+            result[:AUCpct]          = (result[:AUCinf] - result[:AUClast]) / result[:AUCinf] * 100
+        else
+            result[:Kel] = NaN / oneunit(ttype)
+        end
+    else
+        result[:Kel] = NaN / oneunit(ttype)
     end
 
     ncares = NCAPKResult(data, options, obs, keldata, kelrange, result)

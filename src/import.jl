@@ -339,6 +339,8 @@ function upkimport(stime, etime, conc, vol;
     id = Dict{Symbol, Any}(), 
     warn = true)
 
+    checkblq(blq)
+
     any(isnanormissing, stime) && error("Some Start Time values is NaN or Missing!")
     any(isnanormissing, etime) && error("Some End Time values is NaN or Missing!")
     timeranges = collect(zip(stime, etime))
