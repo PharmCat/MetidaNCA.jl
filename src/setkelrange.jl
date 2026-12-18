@@ -4,13 +4,7 @@
 
 Set `range` for subject `data`. Set `kelauto` if possible.
 """
-function setkelrange!(data::T, range::ElimRange{:point}; kelauto = false) where T <: PKSubject
-    if range.kelend > length(data) throw(ArgumentError("Kel endpoint out of range")) end
-    data.kelrange = range
-    setkelauto!(data, kelauto)
-    data
-end
-function setkelrange!(data::T, range::ElimRange{:time}; kelauto = false) where T <: PKSubject
+function setkelrange!(data::T, range::ElimRange; kelauto = false) where T <: PKSubject
     data.kelrange = range
     setkelauto!(data, kelauto)
     data

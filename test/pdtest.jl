@@ -145,3 +145,11 @@ end
     @test  pd_rds2[1,:TBBL] + 1 ≈ pd_rds2[1,:TBBLtau] atol=1E-6
 
 end
+
+
+@testset "PD LimitRule drop_missing" begin
+    subject = MetidaNCA.pdimport([0.0, 1, 2], Union{Missing, Float64}[1.0, missing, 3.0])
+    MetidaNCA.applylimitrule!(subject, MetidaNCA.LimitRule(replace_blq = false, drop_missing = true))
+    @test subject.time == [0.0, 2.0]
+    @test length(subject.time) == 2
+end
