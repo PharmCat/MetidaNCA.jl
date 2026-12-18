@@ -77,14 +77,6 @@ mutable struct ElimRange{T}
         end
         ElimRange(kelstart, kelend, kelauto, kelexcl)
     end
-    function ElimRange(kelstart::T, kelend::T, kelexcl::Vector{T})::ElimRange where T
-        if kelstart < kelend
-            kelauto = false
-        else
-            kelauto = true
-        end
-        ElimRange(kelstart, kelend, kelauto, kelexcl)
-    end
     function ElimRange(kelstart, kelend, kelauto, kelexcl::Vector{T})::ElimRange where T
         ElimRange(T(kelstart), T(kelend), kelauto, kelexcl)
     end
@@ -293,9 +285,11 @@ struct NCAPDResult{T, U} <: AbstractNCAResult{T}
 end
 
 """
-    LimitRule(lloq::T, btmax, atmax, nan, rm::Bool) where T <: Real
+    LimitRule(lloq::T, btmax, atmax, replace_blq::Bool, drop_missing::Bool) 
 
-    LimitRule(;lloq = NaN, btmax = NaN, atmax = NaN, nan = NaN, rm::Bool = false)
+    LimitRule(lloq::Int, btmax, atmax, replace_blq::Bool, drop_missing::Bool)
+
+    LimitRule(;replace_blq = true, lloq = 0, btmax = NaN, atmax = NaN,  drop_missing::Bool = false)
 
 * `lloq` - LLOQ - low limit of quantification;
 * `btmax` - value for points before Tmax;

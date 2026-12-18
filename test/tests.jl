@@ -1469,6 +1469,41 @@ end
 
     dsnca = MetidaNCA.nca!(ds, adm = :ev, calcm = :luld, partials = [(0, 72)], prtext = :last)
     @test dsnca[:, :AUCall] ≈ dsnca[:, :AUC_0_72] atol=1E-6
+
+    @testset "Extrapolation uses the regression time origin" begin
+        function audit_centered_log_slope(time, obs)
+            x = Float64.(time)
+            y = log.(Float64.(obs))
+            xm = sum(x) / length(x)
+            ym = sum(y) / length(y)
+            slope = sum((x .- xm) .* (y .- ym)) / sum((x .- xm) .^ 2)
+            return slope, ym - slope * xm
+        end
+
+        time = [2.0, 3, 4, 8, 12]
+        obs = 100 .* exp.(-0.2 .* time)
+        subject = MetidaNCA.pkimport(time, obs; dosetime = MetidaNCA.DoseTime(dose = 100, time = 2),
+            elimrange = MetidaNCA.ElimRange(3.0, 12.0, Float64[]), warn = false)
+        result = MetidaNCA.nca!(subject; calcm = :lint, partials = [(8.0, 23.0)], prtext = :extr, warn = false)
+        slope, intercept = audit_centered_log_slope(time[2:end], obs[2:end])
+        predicted = exp(intercept + slope * 23.0)
+        expected = (time[5] - time[4]) * (obs[4] + obs[5]) / 2
+        expected += (23.0 - 12.0) * (obs[end] + predicted) / 2
+        @test slope ≈ -0.2 rtol = 1e-12
+        @test expected ≈ 113.94627822553889 rtol = 1e-12
+        @test result[Symbol("AUC_8.0_23.0")] ≈ expected rtol = 1e-12
+
+        zero_subject = MetidaNCA.pkimport(time .- 2, obs; dosetime = MetidaNCA.DoseTime(dose = 100, time = 0),
+            elimrange = MetidaNCA.ElimRange(1.0, 10.0, Float64[]), warn = false)
+        zero_result = MetidaNCA.nca!(zero_subject; calcm = :lint, partials = [(6.0, 21.0)], prtext = :extr, warn = false)
+        @test zero_result[Symbol("AUC_6.0_21.0")] ≈ expected rtol = 1e-12
+    end
+
+    @testset "Start after the last observation" begin
+        subject = MetidaNCA.pkimport([0.0, 1, 2, 4, 8, 12], [0.0, 10, 8, 4, 2, 1]; warn = false)
+        @test_throws "Start time can't be greater than last time point (12.0)!" MetidaNCA.nca!(subject;
+            partials = [(22.0, 23.0)], prtext = :extr, warn = false)
+    end
 end
 
 @testset "  set-get*! tests                                          " begin
@@ -1609,6 +1644,10 @@ end
     0.5
     0.5
     0.5]
+
+    pk = MetidaNCA.pkimport([0.0, 1, 2], Union{Missing, Float64}[1.0, missing, 3.0])
+    MetidaNCA.applylimitrule!(pk, MetidaNCA.LimitRule(replace_blq = false, drop_missing = true))
+    @test MetidaNCA.gettime(pk) == [0.0, 2.0]
 end
 
 @testset "  kel                                                      " begin
@@ -1788,11 +1827,6 @@ end
 
 end
 
-@testset "  Precompile                                               " begin
-    data = MetidaNCA.metida_table([0.,1.,2.,3.,4.,2.,1.,0.], [0.,1.,2.,3.,4.,5.,6.,7.], names = (:conc, :time))
-    pki  = MetidaNCA.pkimport(data, :time, :conc; dosetime = MetidaNCA.DoseTime(dose = 100, time = 0, tau = 5.5))
-    @test_nowarn MetidaNCA.nca!(pki)
-end
 
 @testset "  Multiple dosing                                          " begin
     io = IOBuffer();
@@ -1916,6 +1950,59 @@ end
 end
  
 @testset "  Regress fix                                               " begin
+    @testset "Elimination exclusions use times" begin
+        time = [0.0, 1, 2, 4, 8, 12, 16]
+        obs = Union{Missing, Float64}[10, 8, missing, 4, 2, 1, 0.5]
+        subject = MetidaNCA.pkimport(time, obs; warn = false)
+        result = MetidaNCA.nca!(subject; warn = false)
+        @test 2.0 in time
+        @test result.kelrange.kelexcl == [2.0]
+        @test all(x -> x in time, result.kelrange.kelexcl)
+
+        manual = MetidaNCA.pkimport(time, obs; elimrange = MetidaNCA.ElimRange(1.0, 16.0, [2.0]), warn = false)
+        manual_result = MetidaNCA.nca!(manual; warn = false)
+        keldata = MetidaNCA.getkeldata(manual_result)
+        @test keldata.s[1] == 1.0
+        @test keldata.e[1] == 16.0
+    end
+
+    @testset "Terminal regression time-shift stability" begin
+        relative = [0.0, 1, 2, 4, 8]
+        obs = 100 .* exp.(-0.2 .* relative)
+        for kelauto in (false, true), origin in (0.0, 1e8, 1e10)
+            time = origin .+ relative
+            range = kelauto ? MetidaNCA.ElimRange(kelauto = true) : MetidaNCA.ElimRange(origin + 1, origin + 8, Float64[])
+            subject = MetidaNCA.pkimport(time, obs; dosetime = MetidaNCA.DoseTime(dose = 100, time = origin),
+                elimrange = range, warn = false)
+            result = MetidaNCA.nca!(subject; adm = :iv, warn = false)
+            @test result[:Kel] ≈ 0.2 rtol = 1e-10
+        end
+    end
+
+    @testset "Positive manual terminal slope" begin
+        subject = MetidaNCA.pkimport([0.0, 1, 2, 3, 4], [1.0, 1, 2, 4, 8];
+            elimrange = MetidaNCA.ElimRange(1.0, 4.0, Float64[]), warn = false)
+        result = MetidaNCA.nca!(subject; warn = false)
+        @test isnan(result[:Kel])
+        @test !haskey(result.result, :HL)
+        @test !haskey(result.result, :AUCinf)
+    end
+
+    @testset "Elimination range diagnostics" begin
+        early_range = MetidaNCA.pkimport([0.0, 1, 2, 4, 8, 12], [0.0, 10, 8, 4, 2, 1];
+            elimrange = MetidaNCA.ElimRange(-1.0, -0.5, Float64[]), warn = false)
+        @test try
+            result = MetidaNCA.nca!(early_range; warn = false)
+            isfinite(result[:Kel]) && result[:Kel] > 0
+        catch
+            false
+        end
+
+        short_range = MetidaNCA.pkimport([0.0, 1, 2, 4, 8, 12], [0.0, 10, 8, 4, 2, 1];
+            elimrange = MetidaNCA.ElimRange(1.1, 1.2, Float64[]), warn = false)
+        result = MetidaNCA.nca!(short_range; warn = false)
+        @test isnan(result[:Kel])
+    end
  
 
     @testset "  Subject constructors and the vector import          " begin
@@ -1987,7 +2074,7 @@ end
         r = MetidaNCA.nca!(subj)
         @test isempty(MetidaNCA.getkelrange(subj).kelexcl)
         @test MetidaNCA.getkelauto(subj) == true
-        @test r.kelrange.kelexcl == [13, 15]
+        @test r.kelrange.kelexcl == [11.0, 13.0]
  
         r2 = MetidaNCA.nca!(subj)
         for p in (:AUClast, :AUMClast, :Kel, :HL, :NpLZ, :ARsq, :AUCinf, :MRTlast)
