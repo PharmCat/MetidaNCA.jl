@@ -165,6 +165,33 @@ getkeldata(dsnca[1])
 ![](plot5.png)
 
 
+## Urinary excretion (UPK)
+
+Use [`upkimport`](@ref) to import urine collection intervals (start/end time, concentration and volume) and [`nca!`](@ref) to calculate urinary excretion parameters.
+
+```@example ncaexample
+
+upkdata = CSV.File(joinpath(dirname(pathof(MetidaNCA)), "..", "test", "csv",  "upkdata.csv")) |> DataFrame
+
+upkds = upkimport(upkdata, :st, :et, :conc, :vol, :subj; dosetime = DoseTime(dose = 100, time = 0))
+
+upknca = nca!(upkds)
+
+upknca[:, :AUClast]
+```
+
+## Sparse sampling (auc_sparse)
+
+Use [`auc_sparse`](@ref) for destructive sampling designs where each subject is measured only once. The `obs` argument is a vector of mean concentrations across subjects at each time point; `time` must be strictly increasing. Bailer's method is used to calculate the AUC.
+
+```@example ncaexample
+
+stime = [0.0, 1, 2, 4, 8]
+meancnc = [10.0, 8.0, 5.0, 2.0, 0.5]
+
+auc_sparse(stime, meancnc)
+```
+
 ## Without import
 
 You  can use [`nca`](@ref) for NCA analysis directly from tabular data.

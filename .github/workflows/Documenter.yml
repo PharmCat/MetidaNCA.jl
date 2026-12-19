@@ -36,15 +36,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Update
         run: sudo apt-get update
       - name: Install Pandoc
         run: sudo apt-get install pandoc texlive-latex-recommended texlive-xetex texlive-luatex texlive-latex-extra texlive-lang-cyrillic
-      - uses: julia-actions/setup-julia@v2
+      - uses: julia-actions/setup-julia@v3
         with:
           version: '1'
-      - uses: julia-actions/cache@v2
+      - uses: actions/cache@v5
+        with:
+            path: ~/.julia/artifacts
+            key: ${{ runner.os }}-docs-${{ hashFiles('docs/Project.toml') }}
+            restore-keys: |
+              ${{ runner.os }}-docs-
       - name: Install dependencies
         shell: julia --color=yes --project=docs {0}
         run: |
