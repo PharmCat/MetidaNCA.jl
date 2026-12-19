@@ -7,6 +7,19 @@ function Base.append!(t::MetidaTable, t2::MetidaTable)
     t
 end
 =#
+"""
+    metida_table(obj::DataSet{<:Union{PKSubject, PDSubject}}; obstime = false)
+
+Convert a `DataSet` of `PKSubject` or `PDSubject` into a `MetidaTable` (reexported
+from MetidaBase; see the MetidaBase documentation for the generic interface).
+
+* `obstime` (`false`) - if `true`, return a table with only the `:time` and `:obs`
+  columns (all subjects concatenated). If `false` (default), the table additionally
+  contains one column per id key with the subject id repeated for each observation,
+  i.e. a long-format table with columns `id keys... , :time, :obs`.
+
+UPK datasets are not supported by this method.
+"""
 function MetidaBase.metida_table_(obj::DataSet{T}; obstime = false) where T <: Union{PKSubject, PDSubject}
     if obstime
         return metida_table_obstime(obj)

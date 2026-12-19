@@ -24,7 +24,7 @@ end
 """
     setbl!(data::DataSet{T}, bl, inds::Union{Vector{Int}, UnitRange{Int}, Tuple{Vararg{Int}}})
  
-Set baseline for all subjects in range or vector `ind` in `data`.
+Set `baseline` for all subjects in range or vector `inds` in `data`.
 """
 function setbl!(data::DataSet{T}, bl, inds::Union{Vector{Int}, UnitRange{Int}, Tuple{Vararg{Int}}}) where T <: PDSubject
     for i in inds
@@ -49,6 +49,8 @@ end
     setbl!(data::DataSet{T}, bl, sort::Dict) where T <: PDSubject
 
 Set `baseline` only for subjects which `sort` ⊆ `id` is `true`.
+
+Note: this method also accepts a `kelauto` keyword, which is not used.
 """
 function  setbl!(data::DataSet{T}, bl, sort::Dict; kelauto = false) where T <: PDSubject
     for i = 1:length(data)
@@ -59,6 +61,8 @@ end
 #GET subj
 """
     getbl(data::T) where T <: PDSubject
+
+Return `baseline` of subject `data`.
 """
 function getbl(data::T) where T <: PDSubject
     data.bl
@@ -79,6 +83,8 @@ end
 #DS ind Int
 """
     setth!(data::DataSet{T}, th, ind::Int) where T <: PDSubject
+
+Set `threshold` for subject `ind` in `data`.
 """
 function setth!(data::DataSet{T}, th, ind::Int) where T <: PDSubject
     setth!(data[ind], th)
@@ -86,7 +92,9 @@ function setth!(data::DataSet{T}, th, ind::Int) where T <: PDSubject
 end
 #DS iter Int
 """
-    setth!(data::DataSet{T}, th, inds::Union{Vector{Int}, UnitRange{Int}, Tuple{Vararg{Int}}})
+    setth!(data::DataSet{T}, th, inds::Union{Vector{Int}, UnitRange{Int}, Tuple{Vararg{Int}}}) where T <: PDSubject
+
+Set `threshold` for all subjects in range or vector `inds` in `data`.
 """
 function setth!(data::DataSet{T}, th, inds::Union{Vector{Int}, UnitRange{Int}, Tuple{Vararg{Int}}}) where T <: PDSubject
     for i in inds
@@ -97,6 +105,8 @@ end
 #DS all
 """
     setth!(data::DataSet{T}, th) where T <: PDSubject
+
+Set `threshold` for all subjects in `data`.
 """
 function setth!(data::DataSet{T}, th) where T <: PDSubject
     for i = 1:length(data)
@@ -107,6 +117,10 @@ end
 #DS Dict
 """
     setth!(data::DataSet{T}, th, sort::Dict) where T <: PDSubject
+
+Set `threshold` only for subjects which `sort` ⊆ `id` is `true`.
+
+Note: this method also accepts a `kelauto` keyword, which is not used.
 """
 function  setth!(data::DataSet{T}, th, sort::Dict; kelauto = false) where T <: PDSubject
     for i = 1:length(data)
@@ -117,6 +131,8 @@ end
 #GET subj
 """
     getth(data::T) where T <: PDSubject
+
+Return `threshold` of subject `data`.
 """
 function getth(data::T) where T <: PDSubject
     data.th

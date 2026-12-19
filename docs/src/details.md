@@ -4,7 +4,7 @@
 
 ### Observation values
 
-[`pkimport`](@ref) and [`pdimport`](@ref) convert every observation to one of three kinds:
+[`pkimport`](@ref), [`upkimport`](@ref) and [`pdimport`](@ref) convert every observation to one of three kinds:
 
 * a number - a measured value; integer values are converted to float;
 * `NaN` - a value below the limit of quantification (BLQ); `NaN` is the internal representation of BLQ;
@@ -32,7 +32,7 @@ ds = pkimport(data, :Time, :Concentration, :Subject; blq = "BLQ")
 
 With `warn = true` a string column gives the warning `Some concentration values maybe not a number, try to fix.` and one warning `Value ... parsed as missing` for each string that becomes `missing`; an integer column gives `Concentration values transformed to float.`
 
-[`upkimport`](@ref) does not take `blq`: concentration and volume columns of urine data must be numeric.
+[`upkimport`](@ref) applies the same conversion policy to urine concentrations. Its `blq` default is `NaN`; volume columns are not BLQ-processed. BLQ intervals remain in the imported subject as `NaN` and are filtered consistently during NCA.
 
 ### Time values
 
@@ -46,23 +46,23 @@ Without a limit rule [`nca!`](@ref) treats BLQ (`NaN`) and `missing` values in t
 * values between measurable observations are interpolated (`intpm` keyword);
 * values after the last measurable observation are dropped.
 
-The BLQ label therefore changes the result only through a [`LimitRule`](@ref), see the next section.
+The BLQ label therefore changes the result only through a [`LimitRule`](@ref), see the next section. Note that the import functions (`pkimport`, `upkimport`, `pdimport`) do not accept a `limitrule` keyword — the limit rule is applied later, during [`nca!`](@ref) or via [`applylimitrule!`](@ref).
 
 ## Using LimitRule
 
 ```julia
-ll = LimitRule(;lloq = 0.1, btmax = 0.0, atmax = NaN, nan = NaN, rm = true)
-
+ll = LimitRule(; lloq = 0.1, btmax = 0.0, atmax = NaN,
+    replace_blq = true, drop_missing = true)
 ```
 
-It means that all numeric values at or below `lloq` will be replaced by `btmax` before Tmax and replaced by `atmax` after Tmax; BLQ (`NaN`) and `missing` values will be replaced by `nan` (if `nan` is not `NaN`). If `rm` is `true`, all BLQ (`NaN`) and `missing` values will be deleted.
-
-The steps are applied in this order: `nan`, then `lloq`, then `rm`. The `lloq` step does not change BLQ (`NaN`) values. To apply `btmax` and `atmax` to BLQ values, set `nan` to a value at or below `lloq`: BLQ values are replaced by `nan` in the first step and then by `btmax` or `atmax` in the second. `missing` values are changed in the same way, because the `nan` step does not distinguish BLQ from `missing`.
+If `replace_blq = true`, NaN values and numeric values at or below `lloq` are replaced by `btmax` before and at Tmax and by `atmax` after Tmax. If `drop_missing = true`, observations whose value is `missing` are deleted together with their time points after the replacement step. NaN values that remain NaN are handled by the NCA filtering and interpolation rules.
 
 ```julia
 # BLQ before Tmax -> 0, BLQ after Tmax -> NaN
-ll = LimitRule(; nan = 0.0, lloq = 0.1, btmax = 0.0, atmax = NaN)
+ll = LimitRule(; lloq = 0.1, btmax = 0.0, atmax = NaN, replace_blq = true)
 ```
+
+For a `PKSubject` with multiple observation channels, `drop_missing = true` is not supported. Applying the rule mutates the subject; use [`applylimitrule!`](@ref) directly or pass `limitrule` to [`nca!`](@ref).
 
 See also: [`applylimitrule!`](@ref).
 
@@ -74,7 +74,7 @@ dt = DoseTime(dose = 200.0, time = 0.0)
 
 ```
 
-DoseTime can be appliet to each subject or dataset and can be used with [`pkimport`](@ref).  
+DoseTime can be applied to each subject or dataset and can be used with [`pkimport`](@ref).  
 
 
 ```julia
@@ -83,7 +83,7 @@ ds = pkimport(pkdata2, :Time, :Concentration, [:Subject, :Formulation]; dosetime
 
 ```
 
-DoseTime for staedy-state PK:
+DoseTime for steady-state PK:
 
 ```julia
 dt = DoseTime(dose = 100.0, time = 0.25, tau = 9.0)

@@ -19,7 +19,7 @@ w_J = (t_J - t_{J-1}) / 2
 AUC = \\sum_{j=1}^J \\mu_j w_j
 ```
 
-where `math \\mu_j` is the mean drug concentration at time t.
+where ``\\mu_j`` is the mean drug concentration at time `t_j`.
 """
 function auc_sparse(time::AbstractVector{T}, obs::AbstractVector) where T
     if length(time) < 2 error("length(time) < 2") end

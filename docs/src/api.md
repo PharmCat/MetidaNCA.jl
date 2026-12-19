@@ -58,6 +58,18 @@ MetidaNCA.LimitRule
 MetidaNCA.PKSubject
 ```
 
+### MetidaNCA.UPKSubject
+
+```@docs
+MetidaNCA.UPKSubject
+```
+
+### MetidaNCA.PDSubject
+
+```@docs
+MetidaNCA.PDSubject
+```
+
 ### MetidaNCA.NCAPKResult
 
 ```@docs
@@ -114,6 +126,27 @@ MetidaNCA.getkeldata
 MetidaNCA.getth
 ```
 
+## Tables
+
+### metida_table
+
+```@docs
+MetidaNCA.metida_table_
+```
+
+`metida_table` is reexported from MetidaBase; the generic table interface is described
+in the [MetidaBase documentation](https://pharmcat.github.io/MetidaBase.jl/stable/).
+For `DataSet{<:Union{PKSubject, PDSubject}}` MetidaNCA extends it with the local
+`obstime` keyword (see the docstring above); `DataSet{<:UPKSubject}` is not supported.
+
+### subset
+
+`subset` is reexported from MetidaBase without changes; see the
+[MetidaBase documentation](https://pharmcat.github.io/MetidaBase.jl/stable/) for the
+generic subsetting interface. It is used to select subjects of a `DataSet` by id keys.
+
+## Plots
+
 ### pkplot
 
 ```@docs
@@ -125,6 +158,18 @@ MetidaNCA.pkplot
 ```@docs
 MetidaNCA.vpcplot
 ```
+
+### NoPageSort
+
+```@docs
+MetidaNCA.NoPageSort
+```
+
+!!! note "Plot recipes"
+    The recipe functions `subjectplot`, `pkelimpplot`, `pkelimppoints` and
+    `pkelimpdroppoints` (and their `!`-variants) are generated automatically by
+    `@userplot` and are considered internal helpers for building `pkplot` output.
+    They are not part of the documented public API and may change without notice.
 
 ### setbl!
 
@@ -164,14 +209,15 @@ MetidaNCA.timefilter
 
 ## Atomic
 
+!!! warning "Non-exported atomic functions"
+    `cmax`, `tmax` and `auc` are **not exported**. Use
+    `import MetidaNCA: cmax, tmax, auc` to access them.
+
 ### auc_sparse
 
 ```@docs
 MetidaNCA.auc_sparse
 ```
-
-> **Warning**
-> Atomic functions: `cmax`, `tmax`, `auc` not exported, use `import MetidaNCA: cmax, tmax, auc;`.
 
 ### auc
 

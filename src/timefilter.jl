@@ -6,7 +6,14 @@ end
 """
     timefilter(subj::PKSubject, time::AbstractRange)
 
-Exclude all observation than not in time range.
+**Internal**, not exported: subject and DataSet filtering by time is not part of
+the public API.
+
+Return a `deepcopy` of `subj` with all observations outside `time` removed
+(across all observation channels). If any point of the elimination range
+(`kelstart`, `kelend` or `kelexcl`) falls outside `time`, the elimination
+settings are reset to automatic (`ElimRange()` with `kelauto = true`).
+Subject covariates are not filtered.
 """
 function timefilter(subj::PKSubject, time::AbstractRange)
     subj_ = deepcopy(subj)
@@ -33,9 +40,8 @@ end
 """
     timefilter(subj::PKSubject, time::Tuple{<:Number, <:Number})
 
-Make deepcopy of subj and remove all observations < time[1] or > time[2]. Then resize keldata to 0.
-
-If any of points in elimination rage not in min/max time, then elimination settings reset.
+**Internal**, not exported. Same as the `AbstractRange` method with
+`time = (first, last)`.
 """
 function timefilter(subj::PKSubject, time::Tuple{<:Number, <:Number})
     timefilter(subj, LinRange(time[1], time[2], 2))
@@ -43,7 +49,7 @@ end
 """
     timefilter(data::DataSet{<: PKSubject}, time)
 
-Make new DataSet with new filtered subjects.
+**Internal**, not exported. Return a new `DataSet` with each subject filtered by `timefilter`.
 """
 function timefilter(data::DataSet{<: PKSubject}, time)
     subj  = getdata(data)

@@ -38,7 +38,7 @@ function Base.show(io::IO, obj::KelData)
     println(io, "Elimination table:")
     header = ["Strat time", "End time", "a", "b", "r²", "Adjusted r²", "N"]
     mt = metida_table(obj.s, obj.e, obj.a, obj.b, obj.r, obj.ar, obj.n; names =  Tuple(Symbol.(header)))
-    PrettyTables.pretty_table(io, mt; tf = PrettyTables.tf_compact, header = header)
+    _pretty_table(io, mt, header = header)
 end
 
 # PK Subject
@@ -83,9 +83,9 @@ function Base.show(io::IO, obj::PKSubject)
         else
             ylabel = getfirstkey(obj)
         end
-        PrettyTables.pretty_table(io, metida_table(nums, obj.time, getobs(obj); names = (:N, :Time, ylabel)); tf = PrettyTables.tf_compact)
+        _pretty_table(io, metida_table(nums, obj.time, getobs(obj); names = (:N, :Time, ylabel)))
     else
-        PrettyTables.pretty_table(io, metida_table(nums, obj.time, obj.obs...; names = append!([:N, :Time], keys(obj.obs))); tf = PrettyTables.tf_compact)
+        _pretty_table(io, metida_table(nums, obj.time, obj.obs...; names = append!([:N, :Time], keys(obj.obs))))
     end
 
 end
@@ -93,7 +93,7 @@ function Base.show(io::IO, obj::UPKSubject)
     println(io, "  Pharmacokinetic subject (urine)")
     println(io, "Observations: $(length(obj)); ", obj.dosetime)
     println(io,  obj.kelrange)
-    PrettyTables.pretty_table(io, metida_table(getindex.(obj.time, 1), getindex.(obj.time, 2), obj.obs, obj.vol); tf = PrettyTables.tf_compact, header  = ["Start time", "End time", "Concentration", "Volume"])
+    _pretty_table(io, metida_table(getindex.(obj.time, 1), getindex.(obj.time, 2), obj.obs, obj.vol), header  = ["Start time", "End time", "Concentration", "Volume"])
 
 end
 
@@ -107,7 +107,7 @@ function Base.show(io::IO, obj::PDSubject)
         println(io, "")
     end
     println(io, "Observations: $(length(obj)); ")
-    PrettyTables.pretty_table(io, metida_table(obj.time, obj.obs; names = (:Time, :Observation)); tf = PrettyTables.tf_compact)
+    _pretty_table(io, metida_table(obj.time, obj.obs; names = (:Time, :Observation)))
 end
 
 function subject_type_str(subj::Type{PKS}) where PKS <: PKSubject
@@ -146,7 +146,7 @@ function Base.show(io::IO, obj::T) where T <: NCAPKResult
     else
         println(io, "")
     end
-    PrettyTables.pretty_table(io, obj.result; header = ["Parameter", "Value"], tf = PrettyTables.tf_compact)
+    _pretty_table(io, obj.result; header = ["Parameter", "Value"])
 end
 
 function Base.show(io::IO, obj::DataSet{Res}) where Res <: NCAPKResult

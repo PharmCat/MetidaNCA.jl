@@ -368,7 +368,7 @@ CSV.write("nca_export.csv", dsnca)
 
 ```julia; eval = false; echo = true; wrap = false; line_width = 75
 lr = LimitRule(;lloq = 0.5, btmax = 0.0, atmax = NaN, 
-nan = NaN, rm = true)
+replace_blq = true, drop_missing = true)
 
 applylimitrule!(ds, lr)
 ```

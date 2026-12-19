@@ -25,7 +25,7 @@ end
 """
     setdosetime!(data::PKSubject, dosetime::DoseTime)
 
-Set dose time `dosetime` for subject `data`.
+Set dose time `dosetime` for subject `data`. A single `DoseTime` is wrapped into a vector.
 """
 function setdosetime!(data::PKSubject, dosetime::DoseTime)
     setdosetime!(data, [dosetime])
@@ -36,7 +36,7 @@ end
 """
     setdosetime!(data::DataSet{T}, dosetime::DoseTime, ind::Int) where T <: AbstractSubject
 
-* `ind` - index in DataSet.
+Set dose time `dosetime` for subject `ind` in `data`.
 """
 function setdosetime!(data::DataSet{<:AbstractSubject}, dosetime::DoseTime, ind::Int)
     setdosetime!(data[ind], dosetime)
@@ -44,9 +44,9 @@ function setdosetime!(data::DataSet{<:AbstractSubject}, dosetime::DoseTime, ind:
 end
 #DS iter Int
 """
-    setdosetime!(data::DataSet{T}, dosetime::DoseTime, inds::Union{Vector{Int}, UnitRange{Int}, Tuple{Vararg{Int}}}) where T <: PKSubject
+    setdosetime!(data::DataSet{T}, dosetime::DoseTime, inds::Union{Vector{Int}, UnitRange{Int}, Tuple{Vararg{Int}}}) where T <: AbstractSubject
 
-* `inds` - indexes in DataSet.
+Set dose time `dosetime` for all subjects in range or vector `inds` in `data`.
 """
 function setdosetime!(data::DataSet{<:AbstractSubject}, dosetime::DoseTime, inds::Union{Vector{Int}, UnitRange{Int}, Tuple{Vararg{Int}}})
     for i in inds
@@ -80,9 +80,9 @@ function setdosetime!(data::DataSet{<:AbstractSubject}, dosetime::DoseTime, sort
 end
 #GET subj
 """
-    getdosetime(data::T) where T <: PKSubject
+    getdosetime(data::T) where T <: AbstractSubject
 
-Return dosetime.
+Return dose time (`DoseTime` or vector of `DoseTime`) of subject `data`.
 """
 function getdosetime(data::AbstractSubject)
     data.dosetime

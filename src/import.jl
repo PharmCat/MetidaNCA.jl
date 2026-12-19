@@ -68,35 +68,37 @@ end
 
 """
     pkimport(data, time, obs, sort;
+        blq = NaN,
+        covars = [],
         elimrange = ElimRange(),
-        dosetime = DoseTime(),
-        limitrule::Union{Nothing, LimitRule} = nothing,
+        dosetime = nothing,
         warn = true,
-        kwargs...)
+        units = nothing)
 
 Import PK data from table `data`.
 
 * `time` - time column;
-* `obs` - concentration column;
+* `obs` - concentration column(s);
 * `sort` - subject sorting columns.
 
-keywords:
-* `blq` - BLQ value, can be only NaN or string values, by default  blq = NaN;
+Returns a `DataSet` of `PKSubject`s grouped by the `sort` columns.
+
+Keywords:
+* `blq` - BLQ value, can be only `NaN` or a string label, by default `blq = NaN`;
+* `covars` - covariate columns;
 * `elimrange` - set elimination range settings;
-* `dosetime` - set dose and dose time, by default dosetime = 0, dose is `NaN`;
-* `limitrule` - apply limitrule to subject;
-* `warn` - false for warnings supress;
-* checktime (true) - check uniqueness of time values; 
-* nutcfunk (last) - function used to chose concentration value for identical time (if checktime == `true`).
+* `dosetime` - set dose and dose time; `nothing` (default) creates a dose time of zero with dose `NaN`;
+* `warn` - `false` to suppress warnings;
+* `units` - `NCAUnits` attached to the resulting dataset metadata.
+
+Time values must be unique within a subject; an error is raised otherwise. Observations are converted to float; BLQ values are stored as `NaN`, non-numeric values as `missing`. To process BLQ/missing values during the analysis use a [`LimitRule`](@ref) with [`nca!`](@ref) or [`applylimitrule!`](@ref) — the import functions do not accept `limitrule`.
 
 !!! note
 
     BLQ replacement:
-    1. `NaN` - internal representation of BLQ value
-    2. If `blq` is string and values is string - replace "NaN" -> "missing" then "blq" -> NaN
-    2. If `blq` is string and values is not string - replace "NaN" -> "missing" then "blq" -> NaN
-    
-
+    1. `NaN` - internal representation of BLQ value;
+    2. if `blq` is a string and values are strings - replace `"NaN"` -> `missing`, then the `blq` label -> `NaN`;
+    3. if `blq` is a string and values are numeric - `NaN` -> `missing`, the `blq` label -> `NaN` (only for string values).
 
 See also: [`ElimRange`](@ref), [`DoseTime`](@ref), [`LimitRule`](@ref).
 """
@@ -172,10 +174,15 @@ function pkimport(data, time, obs, sort;
 end
 """
     pkimport(data, time, obs;
-        warn = true,
-        kwargs...)
+        blq = NaN,
+        elimrange = ElimRange(),
+        dosetime = nothing,
+        id = Dict{Symbol, Any}(),
+        warn = true)
 
-Import PK data from tabular data `data`, `time` - time column, `obs` - concentration column.
+Import single-subject PK data from tabular data `data`, `time` - time column, `obs` - concentration column(s).
+
+Keywords are the same as for the `pkimport(data, time, obs, sort; ...)` method; `id` sets the subject identifier dictionary.
 """
 function pkimport(data, time, obs; 
     blq = NaN, elimrange = ElimRange(), dosetime = nothing, id = Dict{Symbol, Any}(), warn = true)
@@ -213,15 +220,16 @@ function pkimport(data, time, obs;
 end
 """
     pkimport(time, obs;
+        blq = NaN,
+        obsname = NCARESOBS,
         elimrange = ElimRange(),
-        dosetime = DoseTime(),
+        dosetime = nothing,
         id = Dict{Symbol, Any}(),
-        limitrule::Union{Nothing, LimitRule} = nothing,
-        warn = true,
-        kwargs...)
+        warn = true)
 
-Import PK data from time vector `time` and concentration vector `obs`.
+Import single-subject PK data from time vector `time` and concentration vector `obs`.
 
+Keywords: `blq` - BLQ value (`NaN` or a string label, default `NaN`); `obsname` - name of the observation; `elimrange` - elimination range settings; `dosetime` - dose and dose time (`nothing` default creates a dose time of zero with dose `NaN`); `id` - subject identifier dictionary; `warn` - `false` to suppress warnings.
 """
 function pkimport(time, obs; 
     blq = NaN, obsname = NCARESOBS, elimrange = ElimRange(), dosetime = nothing, id = Dict{Symbol, Any}(), warn = true)
@@ -254,6 +262,13 @@ function pkimport(time, obs;
     pks
 end
 
+"""
+    pkimport(data; time, conc, sort = nothing, kwargs...)
+
+Keyword-based form of [`pkimport`](@ref): imports PK data from table `data` using the `time` and `conc` column names.
+
+If `sort` is `nothing` (default) a single `PKSubject` is returned; otherwise a `DataSet` of subjects grouped by the `sort` columns. All other keywords are forwarded to the corresponding positional methods.
+"""
 function pkimport(data; time, conc, sort = nothing, kwargs...)
     if isnothing(sort)
         return pkimport(data, time, conc; kwargs...)
@@ -262,15 +277,17 @@ function pkimport(data; time, conc, sort = nothing, kwargs...)
 end
 
 """
-    upkimport(data, stime, etime, conc, vol, sort; elimrange = ElimRange(), dosetime = DoseTime())
+    upkimport(data, stime, etime, conc, vol, sort; kwargs...)
 
-Import urine PK data from table `data`.
+Import urine PK data from table `data`, grouped by the `sort` columns.
 
 * `stime` - start time column;
 * `etime` - end time column;
 * `conc` - concentration column;
 * `vol` - volume column;
 * `sort` - subject sorting columns.
+
+Returns a `DataSet` of `UPKSubject`s. Other keywords (e.g. `blq`, `elimrange`, `dosetime`, `warn`) are forwarded to the single-subject method.
 """
 function upkimport(data, stime, etime, conc, vol, sort; kwargs...)
     
@@ -311,26 +328,43 @@ function upkimport(data, stime, etime, conc, vol, sort; kwargs...)
     return DataSet(identity.(sdata))
 end
 """
-    upkimport(data, stime, etime, conc, vol;  elimrange = ElimRange(), dosetime = DoseTime())
+    upkimport(data, stime, etime, conc, vol; kwargs...)
 
-Import single urine PK data from table `data`.
+Import single-subject urine PK data from table `data`.
 
 * `stime` - start time column;
 * `etime` - end time column;
 * `conc` - concentration column;
 * `vol` - volume column.
+
+Keywords are the same as for the `upkimport(stime, etime, conc, vol; ...)` method.
 """
 function upkimport(data, stime, etime, conc, vol; kwargs...)
     upkimport(Tables.getcolumn(data, stime), Tables.getcolumn(data, etime), Tables.getcolumn(data, conc), Tables.getcolumn(data, vol); kwargs...)
 end
 """
-    upkimport(stime, etime, conc, vol; elimrange = ElimRange(), dosetime = DoseTime())
+    upkimport(stime, etime, conc, vol;
+        blq = NaN,
+        elimrange = ElimRange(),
+        dosetime = nothing,
+        id = Dict{Symbol, Any}(),
+        warn = true)
 
-Import urine PK data from time vectors:
+Import single-subject urine PK data from vectors:
+
 * `stime` - start times;
 * `etime` - end times;
 * `conc` - concentrations;
 * `vol` - volumes.
+
+Keywords:
+* `blq` - BLQ value, `NaN` (default) or a string label; BLQ is stored as `NaN`, other non-numeric values as `missing`;
+* `elimrange` - elimination range settings;
+* `dosetime` - dose and dose time; `nothing` (default) creates a zero dose time with dose `NaN`;
+* `id` - subject identifier dictionary;
+* `warn` - `false` to suppress warnings.
+
+Start and end times must be consecutive (the start of each interval must equal the end of the previous one) and are sorted by start time.
 """
 function upkimport(stime, etime, conc, vol;
     blq = NaN, 
@@ -346,7 +380,7 @@ function upkimport(stime, etime, conc, vol;
     timeranges = collect(zip(stime, etime))
     sp = sortperm(stime)
     timevals_sp = timeranges[sp]
-    concvals_sp = conc[sp]
+    concvals_sp = checkobsvec(conc[sp], warn && !(nonmissingtype(eltype(conc)) <: Number), blq)
     volvals_sp  = vol[sp]
 
     #if isnothing(dosetime) dosetime = DoseTime(NaN, zero(promote_type(eltype(stimec), eltype(etimec))), NaN) end
@@ -373,25 +407,30 @@ end
 
 """
     pdimport(data, time, obs, sort;
+        blq = nothing,
         bl = 0,
         th = 0,
-        limitrule::Union{Nothing, LimitRule} = nothing,
+        dosetime = nothing,
         warn = true)
 
-Import pharmackodynamic data from table:
+Import pharmacodynamic data from table:
 
 * `data` - data table;
-* `time` - observation time;
-* `obs` - observation value;
-* `sort` - sorting columns.
+* `time` - observation time column;
+* `obs` - observation value column;
+* `sort` - subject sorting columns.
+
+Returns a `DataSet` of `PDSubject`s grouped by the `sort` columns.
 
 Keywords:
 
-* `bl` - baseline;
-* `th` - threshold;
-* `limitrule` - limit rule;
-* `warn` - warning supress if `false`.
+* `blq` - BLQ value, `nothing` (default) or a string label; unlike `pkimport`/`upkimport` the default is `nothing`, so only string labels mark BLQ values (stored as `NaN`), other non-numeric values become `missing`;
+* `bl` - baseline, 0 by default;
+* `th` - threshold, 0 by default;
+* `dosetime` - dose time; `nothing` (default) creates a zero dose time with dose `NaN`;
+* `warn` - `false` to suppress warnings.
 
+Time values must be unique within a subject; an error is raised otherwise.
 """
 function pdimport(data, time, obs, sort; 
     blq = nothing, 
@@ -441,10 +480,15 @@ end
 
 """
     pdimport(data, time, obs;
-        warn = true,
-        kwargs...)
+        blq = nothing,
+        bl = 0,
+        th = 0,
+        id = Dict{Symbol, Any}(),
+        warn = true)
 
-Import PD data from tabular data `data`, `time` - time column, `obs` - observations column.
+Import single-subject PD data from tabular data `data`, `time` - time column, `obs` - observations column.
+
+Keywords are the same as for the `pdimport(data, time, obs, sort; ...)` method, plus `id` for the subject identifier dictionary.
 """
 function pdimport(data, time, obs; blq = nothing, bl = 0, th = 0, id = Dict{Symbol, Any}(), warn = true)
 
@@ -461,12 +505,15 @@ function pdimport(data, time, obs; blq = nothing, bl = 0, th = 0, id = Dict{Symb
 end
 """
     pdimport(time, obs;
+        blq = nothing,
         bl = 0,
         th = 0,
         id = Dict{Symbol, Any}(),
         warn = true)
 
-Import PD data from time vector `time` and observations vector `obs`.
+Import single-subject PD data from time vector `time` and observations vector `obs`.
+
+Keywords are the same as for the `pdimport(data, time, obs; ...)` method.
 """
 function pdimport(time, obs; blq = nothing, bl = 0, th = 0, id = Dict{Symbol, Any}(), warn = true)
     timevals = checktimevec(time)
