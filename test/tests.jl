@@ -2,7 +2,6 @@
 using Test
 using Plots
 using DataFrames, CSV, Unitful
-import InlineStrings: String7
 import TypedTables: Table
 
 path     = dirname(@__FILE__)
