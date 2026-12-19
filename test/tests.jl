@@ -2,6 +2,7 @@
 using Test
 using Plots
 using DataFrames, CSV, Unitful
+import InlineStrings: String7
 import TypedTables: Table
 
 path     = dirname(@__FILE__)
@@ -2417,7 +2418,7 @@ end
         @test isnan(obsof(MetidaNCA.pkimport(t4, ["0", "BLQ", "2", "1"];
                                                     blq = strip(" BLQ "), warn = false))[2])
         @test isnan(obsof(MetidaNCA.pkimport(t4, ["0", "BLQ", "2", "1"];
-                                                    blq = CSV.InlineStrings.String7("BLQ"), warn = false))[2])
+                                                    blq = String7("BLQ"), warn = false))[2])
     end
 
     @testset "  element types without a checkobsvec method          " begin
