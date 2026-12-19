@@ -9,7 +9,6 @@ import RecipesBase: plot!, plot
 import Statistics: mean, quantile
 import Base: length, push!, resize!, ht_keyindex, convert, first, display, show
 import MetidaBase
-import MetidaBase.PrettyTables
 import MetidaBase: Tables, StatsBase, PrecompileTools,
 AbstractIdData,
 AbstractSubject,
@@ -82,6 +81,7 @@ const NCARESOBS = Symbol()
     include("setkelrange.jl")
     include("setdosetime.jl")
     include("getkeldata.jl")
+    include("tableprint.jl")
     include("applylimitrule.jl")
     include("import.jl")
     include("nca.jl")

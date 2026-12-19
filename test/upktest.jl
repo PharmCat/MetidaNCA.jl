@@ -37,3 +37,72 @@ end
     @test result[:Vol] == 150.0
     @test MetidaNCA.lastobs([0.0, 1, 2, 4], [10.0, 8, 4, 1], 2.0) == 3
 end
+
+
+@testset "UPK amount recovered after missing-value filtering" begin
+    stime = [0.0, 1, 2]
+    etime = [1.0, 2, 4]
+    vol = [100.0, 100, 50]
+    dosetime = MetidaNCA.DoseTime(dose = 2000, time = 0)
+
+    for conc in (Union{Missing, Float64}[10.0, missing, 1.0], [10.0, NaN, 1.0])
+        result = MetidaNCA.nca!(MetidaNCA.upkimport(stime, etime, conc, vol; dosetime = dosetime); warn = false)
+        @test result[:AR] == 1050.0
+        @test result[:Vol] == 150.0
+        @test result[:Prec] == 52.5
+    end
+
+    result = MetidaNCA.nca!(MetidaNCA.upkimport(stime, etime, [10.0, 5.0, 1.0],
+        Union{Missing, Float64}[100.0, missing, 50.0]; dosetime = dosetime); warn = false)
+    @test result[:AR] == 1050.0
+    @test result[:Vol] == 150.0
+    @test result[:Prec] == 52.5
+
+    result = MetidaNCA.nca!(MetidaNCA.upkimport(stime, etime,
+        Union{Missing, Float64}[missing, 5.0, missing], vol; dosetime = dosetime); warn = false)
+    @test result[:AR] == 500.0
+    @test result[:Vol] == 100.0
+    @test result[:Prec] == 25.0
+
+    result = MetidaNCA.nca!(MetidaNCA.upkimport(stime, etime, [10.0, 5.0, 1.0], vol; dosetime = dosetime); warn = false)
+    @test result[:AR] == 1550.0
+    @test result[:Vol] == 250.0
+    @test result[:Prec] == 77.5
+end
+
+
+@testset "UPK BLQ import" begin
+    stime = [0.0, 1, 2]
+    etime = [1.0, 2, 4]
+    vol = [100.0, 100, 50]
+    dosetime = MetidaNCA.DoseTime(dose = 2000, time = 0)
+    labelled = MetidaNCA.upkimport(stime, etime, Any[10.0, "BLQ", 1.0], vol; blq = "BLQ", dosetime = dosetime, warn = false)
+    numeric = MetidaNCA.upkimport(stime, etime, [10.0, NaN, 1.0], vol; dosetime = dosetime, warn = false)
+    @test isequal(MetidaNCA.getobs(labelled), [10.0, NaN, 1.0])
+    @test isequal(MetidaNCA.getobs(labelled), MetidaNCA.getobs(numeric))
+
+    labelled_result = MetidaNCA.nca!(labelled; warn = false)
+    numeric_result = MetidaNCA.nca!(numeric; warn = false)
+    @test labelled_result[:AR] == numeric_result[:AR] == 1050.0
+    @test labelled_result[:Vol] == numeric_result[:Vol] == 150.0
+    @test labelled_result[:Prec] == numeric_result[:Prec] == 52.5
+    @test isnan(MetidaNCA.getobs(numeric)[2])
+
+    parsed = MetidaNCA.upkimport(stime, etime, ["10", "abc", "1"], vol; warn = false)
+    @test isequal(MetidaNCA.getobs(parsed), Union{Missing, Float64}[10.0, missing, 1.0])
+    @test MetidaNCA.nca!(parsed; warn = false)[:AR] == 1050.0
+
+    source_conc = Any["5", "BLQ", "1"]
+    source_vol = copy(vol)
+    sorted = MetidaNCA.upkimport([1.0, 0, 2], [2.0, 1, 4], source_conc, source_vol;
+        blq = "BLQ", dosetime = dosetime, warn = false)
+    @test isequal(MetidaNCA.getobs(sorted), [NaN, 5.0, 1.0])
+    @test source_conc == Any["5", "BLQ", "1"]
+    @test source_vol == vol
+    @test_logs MetidaNCA.upkimport(stime, etime, Any[10.0, "BLQ", 1.0], vol; blq = "BLQ", warn = false)
+    @test_throws ErrorException MetidaNCA.upkimport(stime, etime, [10.0, 5.0, 1.0], vol; blq = 0.5)
+
+    unitful_subject = MetidaNCA.upkimport(stime, etime, [10.0, NaN, 1.0] .* u"mg/L", vol; warn = false)
+    @test unit(MetidaNCA.getobs(unitful_subject)[1]) == u"mg/L"
+    @test isnan(MetidaNCA.getobs(unitful_subject)[2])
+end

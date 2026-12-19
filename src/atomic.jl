@@ -3,7 +3,11 @@
 """
     cmax(time::AbstractVector, obs::AbstractVector)
 
-Return Cmax
+Return Cmax (maximum observed concentration).
+
+!!! note
+    This function is internal and is not exported; call it only as
+    `MetidaNCA.cmax(...)` or after `import MetidaNCA: cmax`.
 """
 function cmax(time::AbstractVector, obs::AbstractVector)
     length(time) == length(obs) || error("length(time) != length(obs)")
@@ -14,7 +18,11 @@ end
 """
     tmax(time::AbstractVector, obs::AbstractVector)
 
-Return Tmax
+Return Tmax (time of maximum observed concentration).
+
+!!! note
+    This function is internal and is not exported; call it only as
+    `MetidaNCA.tmax(...)` or after `import MetidaNCA: tmax`.
 """
 function tmax(time::AbstractVector, obs::AbstractVector)
     length(time) == length(obs) || error("length(time) != length(obs)")
@@ -30,11 +38,13 @@ Return AUC. All concentration points included in calculation.
 * `calcm` - AUC/AUMC calculation method:
     - `:lint` - linear trapezoidal;
     - `:logt` - log-trapezoidal after Tmax;
-    - `:luld` - linar up log down;
+    - `:luld` - linear up log down;
     - `:luldt` - linear up log down after Tmax;
 
 !!! note
-    This function doesn't contain `NaN`, `missing` or dosing time checks.
+    This function is internal and is not exported; call it only as
+    `MetidaNCA.auc(...)` or after `import MetidaNCA: auc`.
+    It doesn't contain `NaN`, `missing` or dosing time checks.
 
 """
 function auc(time::AbstractVector, obs::AbstractVector;  calcm = :lint)

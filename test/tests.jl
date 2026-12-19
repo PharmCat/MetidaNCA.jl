@@ -2520,6 +2520,8 @@ end
 end
 
 
+include("tableprint_test.jl")
+
 include("luldt_test.jl")
 
 include("reference_testset.jl")

@@ -46,14 +46,20 @@ end
 
 # Elimination settings
 """
-    ElimRange(kelstart::T, kelend::T, kelexcl::Vector{T}; time = false)
+    ElimRange(kelstart::T, kelend::T, kelexcl::Vector{T}) where T
+    ElimRange(kelstart::T, kelend::T, kelauto::Bool, kelexcl::Vector{T}) where T
+    ElimRange(;kelstart = 0.0, kelend = 0.0, kelauto = true, kelexcl = nothing)
 
 Elimination settings for PK subject.
 
-* `kelstart` - start time;
-* `kelend` - end time;
-* `kelauto` 
-* `kelexcl` - excluded values.
+* `kelstart` - start time of the elimination range;
+* `kelend` - end time of the elimination range;
+* `kelauto` - if `true`, the elimination range is selected automatically; default `true`;
+* `kelexcl` - vector of time points excluded from the elimination range; `nothing` (empty) by default.
+
+In the three-argument form `kelauto` is set automatically: `false` if `kelstart < kelend`, otherwise `true`.
+
+Keyword constructor defaults: `kelstart = 0.0`, `kelend = 0.0`, `kelauto = true`, `kelexcl = nothing` (converted to an empty `Float64` vector).
 
 """
 mutable struct ElimRange{T}
@@ -118,14 +124,17 @@ Base.length(v::TimeVaryingCovariate) = length(value(v))
 _dtfloat(x) = x isa Integer ? float(x) : x
 """
     DoseTime(dose::D, time::T, tau::TAU) where D <: Number where T <: Number where TAU <: Number
+    DoseTime(;dose = NaN, time = 0.0, tau = NaN, rate = 0.0, route = nothing)
 
 Dose settings.
 
-* `dose` - dose;
-* `time` - dose time;
-* `tau` - tau (τ);
+* `dose` - dose; default `NaN`;
+* `time` - dose time; default `0.0`;
+* `tau` - tau (τ) for steady-state calculation; default `NaN`;
+* `rate` - infusion rate; default `0.0` (infusion administration is not implemented yet, the value is stored but not used in calculations);
+* `route` - administration route; default `nothing`.
 
-Dose time set 0 by default.
+Dose time set 0 by default. Dose time can't be less than zero.
 """
 struct DoseTime{D <: Number, T <: Number, TAU <: Number, R <: Number, RO}
     dose::D
@@ -177,18 +186,19 @@ end
 
 # PK subject
 """
-    PKSubject(time::Vector{T}, conc::Vector{O}, kelauto::Bool, kelrange::ElimRange, dosetime::DoseTime, keldata::KelData, id::Dict{Symbol, V} = Dict{Symbol, Any}()) where T <: Number where O <: Union{Number, Missing} where V
+    PKSubject(time::Vector{T}, conc::O, covars::C, kelrange::ElimRange, dosetime::Vector{<:DoseTime}, id::Dict{Symbol, V} = Dict{Symbol, Any}()) where T <: Number where O where C where V
+    PKSubject(time::Vector{T}, conc::O, kelrange::ElimRange, dosetime::Vector{<:DoseTime}, id::Dict{Symbol, V}) where T <: Number where O where V
 
 Pharmacokinetic subject.
 
 Fields:
 
 * time::Vector{T} - time values;
-* obs::O - observations;
-* covars::C - covariates;
-* kelrange::ElimRange
-* dosetime::Vector{DoseTime}
-* id::Dict{Symbol, V}
+* obs::O - observations; a vector for a single observation channel, or a named collection (e.g. `Dict`) for multiple observation channels;
+* covars::C - covariates (can be `nothing`);
+* kelrange::ElimRange - elimination range settings;
+* dosetime::Vector{DoseTime} - dose events; must be sorted by time;
+* id::Dict{Symbol, V} - subject identifiers.
 
 """
 mutable struct PKSubject{T <: Number, O, C <: Any, V <: Any} <: AbstractSubject
@@ -234,7 +244,7 @@ end
 """
     NCAPKResult(subject::T, options, obsname::Symbol, keldata::KelData, kelrange::ElimRange, result::Dict{Symbol, U}) where T <: AbstractSubject where U
 
-NCA PK/UPK resulst.
+NCA PK/UPK results.
 
 Fields:
 
@@ -262,7 +272,7 @@ end
 """
     NCAPDResult(subject::T, options, obsname::Symbol, result::Dict{Symbol, U}) where T <: AbstractSubject where U 
 
-NCA PD resulst.
+NCA PD results.
 
 Fields:
 
@@ -293,14 +303,14 @@ end
 
 * `lloq` - LLOQ - low limit of quantification;
 * `btmax` - value for points before Tmax;
-* `atmat` - values for points after Tmax;
-* `replace_blq` - ;
-* `drop_missing` - .
+* `atmax` - value for points after Tmax;
+* `replace_blq` - if `true`, NaN and values < lloq are replaced with `btmax` (before Tmax) and `atmax` (after Tmax);
+* `drop_missing` - if `true`, all missing values are dropped.
 
 Rule for PK subject.
 
-* STEP 1: if `replace_blq` NaN or values < lloq replaced btmax and atmax values
-* STEP 2: if `drop_missing` drop all missing values;
+* STEP 1: if `replace_blq`, NaN or values < lloq are replaced with `btmax` and `atmax` values;
+* STEP 2: if `drop_missing`, all missing values are dropped.
 
 See also: [`applylimitrule!`](@ref)
 """
@@ -333,6 +343,15 @@ function isapplicable(lr::LimitRule)
 end
 =#
 #Urine PK subject
+"""
+    UPKSubject(time, conc, vol, kelrange, dosetime, id = Dict{Symbol, Any}())
+
+Urine pharmacokinetic subject. `time` contains `(start, end)` collection intervals,
+`conc` and `vol` contain concentrations and volumes for the same intervals.
+Usually constructed by [`upkimport`](@ref), which sorts intervals and applies BLQ rules.
+`kelrange` controls terminal-rate regression and `dosetime` stores dose information;
+`id` contains subject identifiers.
+"""
 mutable struct UPKSubject{T <: Tuple{Number, Number}, O <: Union{Number, Missing}, VOL <: Union{Number, Missing}, V <: Any} <: AbstractSubject
     time::Vector{T}
     obs::Vector{O}
@@ -352,6 +371,13 @@ mutable struct UPKSubject{T <: Tuple{Number, Number}, O <: Union{Number, Missing
 end
 
 # PD subject
+"""
+    PDSubject(time, conc, bl, th, dosetime, id = Dict{Symbol, Any}())
+
+Pharmacodynamic subject with observation times `time`, responses `conc`, baseline
+`bl` and threshold `th`. `dosetime` stores dose information and `id` contains
+subject identifiers. Usually constructed by [`pdimport`](@ref).
+"""
 mutable struct PDSubject{T <: Number, O <: Union{Number, Missing}, V <: Any} <: AbstractSubject
     time::Vector{T}
     obs::Vector{O}

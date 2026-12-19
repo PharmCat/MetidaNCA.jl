@@ -456,19 +456,35 @@ function step_6_areas(time_cp::AbstractVector{T}, obs_cp::AbstractVector{O}, cal
     aucpartl, aumcpartl, auclast, aumclast, aucall
 end
 """
-    nca(args...; kelauto = true,  elimrange = ElimRange(), dosetime = DoseTime(), kwargs...)
+    nca(args...; type = :bps, blq = NaN, elimrange = ElimRange(), dosetime = DoseTime(), warn = true, kwargs...)
 
-    nca(data, time, obs, sort; kelauto = true,  elimrange = ElimRange(), dosetime = DoseTime(), kwargs...)
+    nca(data, time, obs, sort; type = :bps, blq = NaN, elimrange = ElimRange(), dosetime = DoseTime(), warn = true, kwargs...)
 
-    nca(data, time, obs; kelauto = true,  elimrange = ElimRange(), dosetime = DoseTime(), kwargs...)
+    nca(data, time, obs; type = :bps, blq = NaN, elimrange = ElimRange(), dosetime = DoseTime(), warn = true, kwargs...)
 
-    nca(time, obs; kelauto = true,  elimrange = ElimRange(), dosetime = DoseTime(), kwargs...)
+    nca(time, obs; type = :bps, blq = NaN, elimrange = ElimRange(), dosetime = DoseTime(), warn = true, kwargs...)
 
 Import data and perform NCA analysis.
 
-Syntax simillar to [`pkimport`](@ref)
+Import syntax is the same as in [`pkimport`](@ref), [`upkimport`](@ref) or
+[`pdimport`](@ref), depending on `type`. After import [`nca!`](@ref) is applied
+to imported data set.
 
-Applicable `kwargs` see  [`nca!`](@ref).
+**Keywords**
+
+* `type` - analysis type:
+    - `:bps` - blood/plasma/serum pharmacokinetic data (imported with `pkimport`);
+    - `:ur` - urine pharmacokinetic data (imported with `upkimport`);
+    - `:pd` - pharmacodynamic data (imported with `pdimport`);
+* `blq` - value used to replace observations below the limit of quantification (`NaN` by default);
+* `bl` - baseline for PD data (`0` by default);
+* `th` - threshold for PD data (`0` by default);
+* `elimrange` - initial elimination range ([`ElimRange`](@ref));
+* `dosetime` - dose time information ([`DoseTime`](@ref));
+* `warn` - show warnings (`true` by default).
+
+Other `kwargs` are passed to [`nca!`](@ref) (e.g. `adm`, `calcm`, `intpm`,
+`partials`, `limitrule`, `modify!`).
 
 See also: [`ElimRange`](@ref), [`DoseTime`](@ref), [`LimitRule`](@ref).
 """
@@ -485,20 +501,24 @@ function nca(args...; blq = NaN, type::Symbol = :bps, bl = 0, th = 0, elimrange 
 end
 
 """
-    nca!(data::DataSet{Subj}, obs::Union{Symbol, Nothing} = nothing; adm = :ev, calcm = :lint, intpm = nothing, verbose = 0, warn = true, wm::Bool = false, io::IO = stdout, modify! = identity) where Subj <: AbstractSubject
+    nca!(data::DataSet{Subj}, obs::Symbol = Symbol(); wm::Bool = false, io = stdout, kwargs...) where Subj <: AbstractSubject
 
-Non-compartmental (NCA) analysis of PK/PD data.
+Apply non-compartmental (NCA) analysis to each subject of `data` and return a new
+`DataSet` of results (`NCAPKResult` or `NCAPDResult`).
 
 **Arguments**
 
-* data - DataSet to analyze;
-* obs - observation to use as a PK metric (by default used first observations vector).
+* `data` - DataSet to analyze;
+* `obs` - observation (column name) to use as a PK metric; by default the first
+  observations vector is used (see [`nca!`](@ref) for `PKSubject`).
 
- **Keywords**
+**Keywords**
 
-* `wm` - write output to DataSet metadata (`:ncalog` index).
+* `wm` - write verbose output to DataSet metadata (`:ncalog` key) instead of stdout;
+* `io` - output stream for verbose output (`stdout` by default).
 
-Other keywords is the same as in `nca!` method for `PKSubject`.
+Other `kwargs` are the same as in the `nca!` method for `PKSubject`, `UPKSubject`
+or `PDSubject`, depending on the DataSet element type.
 """
 function nca!(data::DataSet{Subj}, obs::Symbol = Symbol();
     wm::Bool = false, 
@@ -526,36 +546,50 @@ function nca!(data::DataSet{Subj}, obs::Symbol = Symbol();
 end
 
 """
-    nca!(data::PKSubject{T,O}, obs::Union{Symbol, Nothing} = nothing; adm = :ev, calcm = :lint,  usedose::Int = 0, intpm = nothing,  partials = nothing, prtext = :err, verbose = 0, warn = true, io::IO = stdout, modify! = nothing) where T where O
+    nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS; limitrule = nothing, adm = :ev, calcm = :lint, usedose::Int = 0, intpm = :calcm, partials = nothing, prtext = :err, verbose = 0, warn = true, io::IO = stdout, modify! = identity) where T where OBS
+
+Non-compartmental (NCA) analysis of a single PK subject.
 
 **Arguments**
 
-* data - PK Subject to analyze;
-* obs - observation to use as a PK metric (by default used first observations vector).
+* `data` - PK Subject to analyze;
+* `obs` - observation (column name) to use as a PK metric; by default the first
+  observations vector is used.
 
 **Keywords**
 
-* `adm` - administration:
-    - `:ev` - extra vascular;
+* `limitrule` - [`LimitRule`](@ref) applied to observations before calculation
+  (replace BLQ values, drop missing/`NaN`); `nothing` (default) means no rule applied;
+* `adm` - route of administration:
+    - `:ev` - extravascular (default);
     - `:iv` - intravascular bolus;
 * `calcm` - AUC/AUMC calculation method:
-    - `:lint` - linear trapezoidal;
+    - `:lint` - linear trapezoidal (default);
     - `:luld` - linear up log down;
     - `:luldt` - linear up log down after Tmax;
-    - `:logt` - log-trapezoidal after Tmax (Not Recommended);
-* `usedose` - number of dose used for calculation; if `usedose = 0` (by default) - last dose used.
-* `intpm` - interpolation method:
+    - `:logt` - log-trapezoidal after Tmax (not recommended);
+* `usedose` - number of the dose used for calculation; if `usedose = 0` (default)
+  the last dose is used;
+* `intpm` - interpolation method for `NaN`/`missing` values:
+    - `:calcm` - same as `calcm` (default);
     - `:lint` - linear trapezoidal;
     - `:luld` - linear up log down;
     - `:luldt` - linear up log down after Tmax;
     - `:logt` - log-trapezoidal after Tmax;
-    - `:calcm` - same as `calcm`;
-* `partials` - calculate partial AUC vor vector of time intervals (`:err` (default) - throw error if end time > last oservation time; `:last` - no extrapolation; `:extr` - if `Kel` calculated used extrapolation or `NaN` if no `Kel`);
-* `prtext` - extrapolation rule for partials AUC;
-* `verbose` - print to `io`, 1: partial areas table, 2: 1, and results;
-* `warn` - show warnings;
-* `io` - output stream;
-* `modify!` - function to modify output paramaters, call `modify!(ncaresult)` if difined.
+* `partials` - `nothing` (default) or vector of partial AUC time intervals
+  (vectors, tuples or pairs, e.g. `partials = [(1, 2), (3, 4)]`); each partial
+  AUC is calculated from dose time, so times are given in absolute scale;
+* `prtext` - extrapolation rule for partial AUC when interval end is after the
+  last observation time:
+    - `:err` (default) - throw an error;
+    - `:last` - no extrapolation, partial AUC up to the last observation;
+    - `:extr` - extrapolate with the elimination slope if `Kel` is calculated,
+      otherwise the partial AUC is `NaN`;
+* `verbose` - print details to `io`: 1 - partial areas table; 2 - 1 and results;
+* `warn` - show warnings (`true` by default);
+* `io` - output stream for verbose output (`stdout` by default);
+* `modify!` - function to modify the output result object; called as
+  `modify!(ncaresult)` if defined (`identity` by default).
 
 Results:
 
@@ -628,7 +662,11 @@ Steady-state parameters (tau used):
 
 With tau, `Vztau` and `Vztau_F` are computed from `AUCtau`.
 
-`partials` is a vector of vectors, tuples or pairs. Example: `partials = [(1,2), (3,4)]`, `partials = [[1,2], (3,4)]`
+!!! note
+    Parameters are included in the result only when they can be calculated:
+    elimination-dependent parameters (`Kel`, `HL`, `AUCinf`, etc.) require a
+    successful elimination slope estimation, dose-dependent parameters require
+    a positive dose value, and steady-state parameters require `tau > 0`.
 
 """
 function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
@@ -1015,7 +1053,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
         end
         hnames = (["Time" "Conc." "AUC"  "AUC" "AUMC" "AUMC" "Info"],
                   ["" "" "" "(cum.)" "" "(cum.)" ""])
-        PrettyTables.pretty_table(io, mx; tf = PrettyTables.tf_compact, header = hnames, formatters = ft_siground(4))
+        _pretty_table(io, mx, header = hnames, formatter = ft_siground(4))
         println(io, "")
         println(io, "    Cdose: $(result[:Cdose]), Dose time: $(used_dosetime_time)")
         if isnan(result[:Kel])
@@ -1037,7 +1075,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
 
         if verbose > 1
             println(io, "    Results:")
-            PrettyTables.pretty_table(io, result; tf = PrettyTables.tf_compact, header = ["Parameter", "Value"], formatters = ft_siground(6))
+            _pretty_table(io, result, header = ["Parameter", "Value"], formatter = ft_siground(6))
         end
     end
 ################################################################################
@@ -1107,32 +1145,52 @@ function step_1_filterupksubj(time, obs, vol, dosetime)
 end
 
 """
-    nca!(data::UPKSubject{T, O, VOL, V}; adm = :ev, calcm = :lint, intpm = nothing, verbose = 0, warn = true, io::IO = stdout, modify! = identity) where T where O where VOL where V
+    nca!(data::UPKSubject{T, O, VOL, V}, obs::Symbol = NCARESOBS; adm = :ev, calcm = :lint, intpm = nothing, verbose = 0, warn = true, io::IO = stdout, modify! = identity) where T where O where VOL where V
 
-Non-compartmental (NCA) analysis of pharmacokinetic for urine data.
+Non-compartmental (NCA) analysis of pharmacokinetic urine data.
 
-Results:
+**Arguments**
 
-* AUCall
-* AUClast
-* Rlast
-* Maxrate
-* Tmax
-* AR
-* Vol
-* Prec
-* ARsq
-* Rsq
-* Kel
-* LZ
-* LZint
-* Rsqn
-* HL
-* AUCinf
-* AUCpct
+* `data` - UPK subject to analyze;
+* `obs` - observation (column name) to use; by default the first observations
+  vector is used.
 
-`Rlast` is the last measurable (non-zero) excretion rate, `AUClast` is
-calculated to the mid-point of the interval with that rate.
+**Keywords**
+
+* `adm` - route of administration (`:ev` - extravascular by default; `:iv` - intravascular bolus);
+* `calcm` - AUC calculation method (`:lint` - linear trapezoidal by default;
+  see [`nca!`](@ref) for `PKSubject` for other methods);
+* `intpm` - interpolation method (`nothing` by default, the same as `calcm`);
+* `verbose` - print details to `io` (`0` by default);
+* `warn` - show warnings (`true` by default);
+* `io` - output stream (`stdout` by default);
+* `modify!` - function to modify the output result object (`identity` by default).
+
+Results (excretion rates are calculated at the mid-point of each collection interval):
+
+* AR - amount recovered (total excreted amount, concentration × volume);
+* Vol - total urine volume;
+* Prec - percent of dose excreted (if dose > 0);
+* Maxrate - maximum excretion rate;
+* Tmax - mid-point time of the interval with maximum excretion rate;
+* AUCall - AUC of the excretion rate curve to the last interval;
+* Rlast - last measurable (non-zero) excretion rate, `AUClast` is
+  calculated to the mid-point of the interval with that rate;
+* AUClast - AUC of the excretion rate curve to the last measurable rate;
+* Rsq - coefficient of determination of the elimination slope;
+* ARsq - adjusted coefficient of determination;
+* Kel - elimination rate constant;
+* LZ - elimination slope;
+* LZint - intercept of the elimination slope;
+* NpLZ - number of points used for the elimination slope;
+* Rsqn - number of the best elimination interval;
+* HL - elimination half-life;
+* AUCinf - AUC extrapolated to infinity;
+* AUCpct - percent of `AUCinf` covered by `AUClast`.
+
+!!! note
+    Elimination parameters (`Kel`, `HL`, `AUCinf`, etc.) are included in the
+    result only when the elimination slope is estimated successfully.
 """
 function nca!(data::UPKSubject{Tuple{S, E}, O, VOL, V}, obs::Symbol = NCARESOBS; adm = :ev, calcm = :lint, intpm = nothing, verbose = 0, warn = true, io::IO = stdout, modify! = identity, kwargs...) where S where E where O where VOL where V
 
@@ -1165,7 +1223,7 @@ function nca!(data::UPKSubject{Tuple{S, E}, O, VOL, V}, obs::Symbol = NCARESOBS;
 
     exr  = exrate(time, obsvals, vol)
 
-    result[:AR]   = getobs(data, obs)' * data.vol
+    result[:AR]   = obsvals' * vol
     result[:Vol]  = sum(vol)
 
     if time[1][1] > data.dosetime.time
@@ -1279,14 +1337,35 @@ function auctblth(c1, c2, t1, t2, bl, th, calcm)
 end
 
 """
-    nca!(data::PDSubject{T,O}; calcm = :lint, intpm = nothing, verbose = 0, warn = true, io::IO = stdout, modify! = identity, kwargs...) where T where O
+    nca!(data::PDSubject{T,O}, obs::Union{Symbol, Nothing} = nothing; calcm = :lint, intpm = nothing, verbose = 0, warn = true, io::IO = stdout, modify! = identity) where T where O
 
 Non-compartmental (NCA) analysis of pharmacodynamic data.
 
+**Arguments**
+
+* `data` - PD subject to analyze;
+* `obs` - observation to use (by default the first observations vector).
+
+**Keywords**
+
+* `calcm` - AUC calculation method (`:lint` - linear trapezoidal by default;
+  see [`nca!`](@ref) for `PKSubject` for other methods);
+* `intpm` - interpolation method (`nothing` by default, the same as `calcm`);
+* `verbose` - print details to `io` (`0` by default);
+* `warn` - show warnings (`true` by default);
+* `io` - output stream (`stdout` by default);
+* `modify!` - function to modify the output result object (`identity` by default).
+
+Baseline and threshold values are taken from the subject (`setbl!`/`setth!`).
+
 Results:
 
-* Rmax - max responce;
-* Tmax - time for maximum responce;
+* Obsnum - number of observations;
+* BL - baseline value;
+* TH - threshold value;
+* Rmax - maximum response;
+* Rmin - minimum response;
+* Tmax - time of maximum response;
 * AUCABL - AUC above baseline;
 * AUCBBL - AUC below baseline;
 * AUCATH - AUC above threshold;
@@ -1298,7 +1377,10 @@ Results:
 * TATH - time above threshold;
 * TBTH - time below threshold;
 * AUCBTW - AUC between baseline and threshold;
+* TIMEBTW - time between baseline and threshold.
 
+If `tau > 0`, the same parameters are additionally calculated for the dosing
+interval and returned with the `tau` suffix (e.g. `AUCABLtau`, `TABLtau`).
 """
 function nca!(data::PDSubject{T,O}, obs::Union{Symbol, Nothing} = nothing; 
     calcm = :lint, intpm = nothing,
@@ -1471,11 +1553,11 @@ function nca!(data::PDSubject{T,O}, obs::Union{Symbol, Nothing} = nothing;
 
         hnames = (["Time" "Obs." "AUCABL"  "AUCBBL" "AUCATH" "AUCBTH"],
                   ["" "" "" "" "" "" ""])
-        PrettyTables.pretty_table(io, mx; tf = PrettyTables.tf_compact, header = hnames, formatters = ft_siground(4))
+        _pretty_table(io, mx, header = hnames, formatter = ft_siground(4))
         println(io, "")
         if verbose > 1
             println(io, "    Results:")
-            PrettyTables.pretty_table(io, result; tf = PrettyTables.tf_compact, header = ["Parameter", "Value"], formatters = ft_siground(6))
+            _pretty_table(io, result, header = ["Parameter", "Value"], formatter = ft_siground(6))
         end
     end
 

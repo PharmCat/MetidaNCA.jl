@@ -1,3 +1,17 @@
+"""
+    NoPageSort()
+
+Marker type used with the `pagesort` keyword of `pkplot(::DataSet)` to disable paging:
+when `pagesort = NoPageSort()` is passed, all subjects are drawn on a single plot
+(with `typesort` used only to style and label series) and the resulting plot object is
+returned directly instead of a vector of page plots.
+
+# Example
+
+```julia
+pkplot(ds; pagesort = MetidaNCA.NoPageSort())
+```
+"""
 struct NoPageSort end
 
 struct PKPlot <: AbstractIdData
@@ -333,7 +347,7 @@ Plot for subject
 * `plotstyle` - predefined plot style from PKPLOTSTYLE;
 * `drawbl` (`false`) - draw baseline, only for PDSubject;
 * `drawth` (`false`) - draw threshold, only for PDSubject;
-* `drawdt` (`false`) - draw drawdose time;
+* `drawdt` (`false`) - draw dose time;
 
 """
 function pkplot(subj::AbstractSubject; ls = false, xticksn = :auto, yticksn = :auto, obsname::Symbol = NCARESOBS, kwargs...)
@@ -481,7 +495,7 @@ PK plot for subject set.
 * `ldict` - Dict with labels for replace;
 * `savepath` - path for plot saving;
 * `namepref` - name prefix for saving files.
-* `onlyplots` - if `true` return only vetor of plots;
+* `onlyplots` - if `true` return only vector of plots;
 
 Use `pagesort = MetidaNCA.NoPageSort()` to prevent page plotting (return single plot).
 
@@ -606,6 +620,20 @@ end
 
 """
     pkplot(data::DataSet{T}; elim = false, kelexcl = true, kelpoints = true, kwargs...) where T <: NCAPKResult
+
+Plot PK profiles for a set of calculated results (`NCAPKResult`).
+
+The underlying subject profiles are plotted as with `pkplot(data::DataSet{<:AbstractSubject})`;
+keyword arguments are passed through to the subject-level plot. Elimination information from
+each result can be overlaid:
+
+* `elim` (`false`) - if `true`, draw the elimination regression line on each plot.
+  Ignored (with an info message) when `pagesort` is used;
+* `kelexcl` (`true`) - draw excluded points (red crosses);
+* `kelpoints` (`true`) - draw points used for the elimination regression (green circles);
+* `onlyplots` - if `true` return only the vector of plots.
+
+See also `pkplot(data::NCAPKResult)` for a single calculated result.
 """
 function pkplot(data::DataSet{T}; elim = false, kelexcl = true, kelpoints = true, onlyplots = false, kwargs...) where T <: NCAPKResult
     k = keys(kwargs)
@@ -633,7 +661,7 @@ end
 """
     pkplot(data::NCAPKResult; elim = false, kelexcl = true, kelpoints = true, kwargs...)
 
-Plot PK profile with elmination results.
+Plot PK profile with elimination results.
 
 * `elim` - draw elimination curve;
 * `kelexcl` - draw exclusions;
