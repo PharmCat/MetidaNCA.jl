@@ -1,7 +1,7 @@
 #using MetidaNCA
 using Test
 using Plots
-using DataFrames, CSV, Unitful
+using DataFrames, CSV, InlineStrings, Unitful
 import TypedTables: Table
 
 path     = dirname(@__FILE__)
