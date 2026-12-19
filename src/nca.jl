@@ -578,7 +578,9 @@ Non-compartmental (NCA) analysis of a single PK subject.
     - `:logt` - log-trapezoidal after Tmax;
 * `partials` - `nothing` (default) or vector of partial AUC time intervals
   (vectors, tuples or pairs, e.g. `partials = [(1, 2), (3, 4)]`); each partial
-  AUC is calculated from dose time, so times are given in absolute scale;
+  AUC is calculated from dose time, so times are given in absolute scale and
+  must not be less than the dose time; the result is stored as a parameter
+  named `AUC_<start>_<end>` with the same absolute times (e.g. `AUC_1_2`);
 * `prtext` - extrapolation rule for partial AUC when interval end is after the
   last observation time:
     - `:err` (default) - throw an error;
@@ -851,7 +853,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
     if  length(keldata) > 0
         #data.keldata             = keldata
         rsqn                     = bestkelint(keldata)
-        if keldata.a[rsqn] < zero(eltype(keldata.a)) 
+        if keldata.a[rsqn] < zero(eltype(keldata.a))
             result[:ARsq]            = keldata.ar[rsqn]
             result[:Rsq]             = keldata.r[rsqn]
             #kel                      = abs(keldata.a[rsqn])
@@ -962,7 +964,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
             stime = stimeobs - used_dosetime_time
             etime = etimeobs - used_dosetime_time
             if etime > last(time_cp) && prtext == :err error("End time can't be greater than last time point ($(last(time_cp)+used_dosetime_time))! Use keyword `prtext=:last` or `prtext=:extr`...") end
-            if stime > last(time_cp) error("Start time can't be greater than last time point ($(last(time_cp)+used_dosetime_time))!") end 
+            if stime > last(time_cp) error("Start time can't be greater than last time point ($(last(time_cp)+used_dosetime_time))!") end
             #first point
             firstp = findfirst(x -> x >= stime, time_cp)
             #last point
@@ -1262,7 +1264,7 @@ function nca!(data::UPKSubject{Tuple{S, E}, O, VOL, V}, obs::Symbol = NCARESOBS;
 
     if  length(keldata) > 0
         rsqn                     = bestkelint(keldata)
-        if keldata.a[rsqn] < zero(eltype(keldata.a)) 
+        if keldata.a[rsqn] < zero(eltype(keldata.a))
             result[:ARsq]            = keldata.ar[rsqn]
             result[:Rsq]             = keldata.r[rsqn]
             result[:Kel]             = abs(keldata.a[rsqn]) / oneunit(ttype)
@@ -1350,7 +1352,9 @@ Non-compartmental (NCA) analysis of pharmacodynamic data.
 
 * `calcm` - AUC calculation method (`:lint` - linear trapezoidal by default;
   see [`nca!`](@ref) for `PKSubject` for other methods);
-* `intpm` - interpolation method (`nothing` by default, the same as `calcm`);
+* `intpm` - accepted for API compatibility with the PK method, but not used in PD
+  analysis: interpolation of `NaN`/`missing` response values is always linear
+  (`:lint`), and interpolation at the dose time/tau boundaries uses `calcm`;
 * `verbose` - print details to `io` (`0` by default);
 * `warn` - show warnings (`true` by default);
 * `io` - output stream (`stdout` by default);

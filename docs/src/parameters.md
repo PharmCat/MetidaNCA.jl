@@ -108,7 +108,10 @@ five and so on. Points prior to `Cmax` are not used; the `Cmax` point itself
 enters the interval for a bolus model (`adm = :iv`) only. Points with zero
 concentration are excluded. Of the intervals obtained, the one with the highest
 adjusted coefficient of determination is taken, and where values agree within
-0.0001 the one with more points is taken. The interval bounds returned by
+0.0001 the one with more points is taken. Only regressions with a **negative
+slope** (decreasing concentration) are accepted; if no such interval exists,
+`:Kel` is `NaN` and the dependent parameters (`:HL`, `:AUCinf`, `:AUCpct`,
+`:MRTinf`, clearance and volume parameters) are not calculated. The interval bounds returned by
 `getkeldata` are the points actually used, with excluded and zero points
 dropped.
 
@@ -152,7 +155,10 @@ AUC_\infty = AUC_{last} + \frac{C_{last}}{\lambda_z}
 
 ### :AUMCinf
 
-AUMC extrapolated from the last observed concentration to infinity.
+AUMC extrapolated from the last observed concentration to infinity. Here `t_last`
+is the time of the last observed concentration **relative to the dose time**
+(`Tlast - dose_time`), consistent with the dose-relative time scale of
+`AUMClast`.
 
 ```math
 AUMC_\infty =  AUMC_{last} + \frac{t_{last}\times C_{last}}{\lambda_z} + \frac{C_{last}}{\lambda_z^2}
@@ -281,6 +287,9 @@ CL_\tau = Dose / AUC_\tau
 
 Terminal phase volume of distribution at steady state, if `:Kel` is calculated.
 `:Vztau` is reported for `adm = :iv` and `:Vztau_F` for `adm = :ev`.
+These are internal MetidaNCA conventions; there is no external Phoenix reference
+parameter for `Vztau`/`Vsstau`, so they should not be treated as externally
+validated values.
 
 ```math
 V_{z\tau} = \frac{Dose}{\lambda_z \times AUC_\tau}
@@ -289,6 +298,7 @@ V_{z\tau} = \frac{Dose}{\lambda_z \times AUC_\tau}
 ### :Vsstau
 
 Volume of distribution at steady state for `adm = :iv`, if `:Kel` is calculated.
+Internal convention, see the note at `:Vztau`.
 `:Vsstau_pred` uses `:MRTtauinf_pred`.
 
 ```math
@@ -332,3 +342,162 @@ Swing = (C_{max} - C_{\tau min}) / C_{\tau min}
 ```math
 Swing_{\tau} = (C_{max} - C_{\tau}) / C_{\tau}
 ```
+
+!!! note "Zero denominators"
+    `:Swing` and `:Swingtau` are absent when their denominator
+    (`C_{\tau min}` or `C_\tau`) is zero. `:Fluc` and `:Fluctau` divide by
+    `C_avg`; a zero `C_avg` produces a non-finite ratio and must not be
+    interpreted as a meaningful fluctuation.
+
+## Partial AUC (AUC_<t1>_<t2>)
+
+Partial AUC between two arbitrary times `t1` and `t2` can be requested with
+`partials = [(t1, t2)]` in `nca!`. The result is stored as `AUC_<t1>_<t2>`.
+Points outside the measured profile are handled according to `prtext`:
+
+- `:err` — an error is raised if the requested end time exceeds the last observation;
+- `:last` — integration stops at the last observation;
+- `:extr` — the terminal-phase regression extrapolates beyond the last observation
+  when `:Kel` is available.
+
+## Urinary excretion (UPK) parameters
+
+Urinary data are imported with `upkimport` from collection intervals
+(`start`/`end` times), concentrations and volumes. A subject is a
+`UPKSubject`; calculation is performed with `nca!`, producing the same
+elimination-regression parameters as PK (`:Kel`, `:HL`, `:LZ`, `:LZint`,
+`:Rsq`, `:ARsq`, `:NpLZ`, `:AUCpct`).
+
+### Preprocessing
+
+- A zero initial excretion point is added at dose time, or at the start of the
+  first interval when it coincides with dose time.
+- Intervals before dose time and intervals with NaN/missing concentrations or
+  volumes are filtered out.
+
+### Excretion rate and midpoint
+
+For each interval the excretion rate is calculated as
+
+```math
+rate = C \times Vol / \Delta t
+```
+
+where `Δt` is the interval length; the interval midpoint
+`t_mid = (t_{start} + t_{end}) / 2` is used as the time coordinate for the
+rate profile and the elimination regression.
+
+### :AR, :Vol, :Prec
+
+`:AR` is the amount recovered, the sum of `C × Vol` over valid intervals;
+`:Vol` is the total volume over the same intervals. `:Prec` is the percentage
+of the administered dose recovered: `100 × AR / Dose`.
+
+### :Maxrate, :Tmax
+
+Maximum excretion rate and its midpoint time.
+
+### :Rlast
+
+Last observed excretion rate (>0).
+
+### :AUClast, :AUCall, :AUCinf
+
+`:AUClast` integrates the rate profile through the midpoint of the last interval
+with a positive rate; `:AUCall` uses all retained points. When `:Kel` is
+available, `AUCinf = AUClast + Rlast / Kel` and `:AUCpct` is the extrapolated
+percentage.
+
+!!! note
+    The UPK rate method and midpoint convention follow the standard urinary
+    excretion rate approach (see Gabrielsson & Weiner, *Non-compartmental
+    analysis*, 2012, PMID 23007438, and the secondary source at
+    boomer.org); the implementation is additionally confirmed against Phoenix
+    reference fixtures.
+
+End-to-end example:
+
+```julia
+ds = upkimport(data, :stime, :etime, :conc, :vol)
+nca!(ds)
+```
+
+## Pharmacodynamic (PD) parameters
+
+PD data are imported with `pdimport`; a subject is a `PDSubject`. Baseline and
+threshold are set with `setbl!` and `setth!`. Parameters are defined here as
+MetidaNCA conventions, not as a single external standard.
+
+### :AUCABL
+
+AUC above the baseline.
+
+### :AUCBBL
+
+AUC below the baseline.
+
+### :AUCATH
+
+AUC above the threshold.
+
+### :AUCBTH
+
+AUC below the threshold.
+
+### :AUCNETB, :AUCNETT
+
+Net areas are calculated as `AUCNETB = AUCABL - AUCBBL` and
+`AUCNETT = AUCATH - AUCBTH`.
+
+### Time parameters
+
+`:TABL` and `:TBBL` are times above and below the baseline; `:TATH` and `:TBTH`
+are times above and below the threshold. `:AUCBTW` is the area between baseline
+and threshold, and `:TIMEBTW` is the corresponding signed time difference.
+Tau variants use the suffix `tau`.
+
+!!! note "`intpm` limitation"
+    Although `intpm` is accepted by the PD calculation method, interpolation
+    of NaN/missing observations always uses `:lint`, and tau calculations use
+    `calcm`. `intpm` should not be understood as a general interpolation
+    method for PD data.
+
+## Sparse sampling (`auc_sparse`)
+
+`auc_sparse` computes an AUC from a vector `obs` of **mean concentrations per
+time point** across subjects (destructive sampling design). It accepts the
+already-averaged vector; averaging of subject-level data is not performed
+inside the function.
+
+Requirements and limitations:
+
+- time points must be strictly increasing;
+- at least two points are required;
+- NaN/missing values are not handled and must be removed beforehand;
+- only the point estimate AUC is returned — no variance or confidence
+    interval is computed.
+
+Example:
+
+```julia
+auc_sparse(time, conc_mean)
+```
+
+The method follows Bailer AJ, *Testing for the equality of area under the
+curves when using destructive measurement techniques*, 1988, DOI
+10.1007/BF01062139; confidence-interval extensions are described in Nedelman
+JR, Gibiansky E, Lau DTW, *Applying Bailer's Method for AUC Confidence
+Intervals to Sparse Sampling*, DOI 10.1023/A:1016255124336.
+
+## References
+
+- Gabrielsson J, Weiner D. Non-compartmental analysis (2012), PMID 23007438,
+  DOI 10.1007/978-1-62703-050-2_16.
+- Certara Phoenix NCA computation rules —
+  <https://onlinehelp.certara.com/phoenix/8.2/topics/ncacomprules.htm>.
+- MonolixSuite PKanalix parameters —
+  <https://monolixsuite.slp-software.com/pkanalix/2024R1/parameters>.
+- Bailer AJ (1988), DOI 10.1007/BF01062139; Nedelman JR et al., DOI
+  10.1023/A:1016255124336.
+- Urinary excretion rate method —
+  <https://www.boomer.org/c/p4/c05/c0506.php>.

@@ -1,7 +1,7 @@
 """
     auc_sparse(time, obs)
 
-AUC for sparse data.
+AUC for sparse data (Bailer's method).
 
 ```math
 w_1 = (t_2 - t_1) / 2
@@ -20,6 +20,22 @@ AUC = \\sum_{j=1}^J \\mu_j w_j
 ```
 
 where ``\\mu_j`` is the mean drug concentration at time `t_j`.
+
+**Important:** `obs` must already contain the per-time-point means `\\mu_j` computed
+from individual subject concentrations — the function does not perform the
+averaging itself, so concentration variance is not available internally and only
+the point estimate of AUC is returned (no variance or confidence interval; see
+Nedelman et al. for confidence intervals on sparse AUC).
+
+Requirements and limitations:
+
+* `time` and `obs` must have the same length, at least 2 points;
+* `time` must be strictly increasing (common time points for all pooled means);
+* `NaN`/`missing` values are not handled and will propagate to the result;
+* no variance or confidence interval is calculated.
+
+Reference: Bailer A.J. (1988), "Testing for the equality of area under the curves
+when using destructive measurement techniques", DOI 10.1007/BF01062139.
 """
 function auc_sparse(time::AbstractVector{T}, obs::AbstractVector) where T
     if length(time) < 2 error("length(time) < 2") end

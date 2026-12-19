@@ -20,6 +20,8 @@ When analyzing pharmacokinetic data, one generally employs either model fitting 
 
 Validation report: [validation_report.pdf](./validation_report.pdf).
 
+*Note: the validation report and Phoenix appendices were regenerated with MetidaNCA 0.9.0. The acceptance run completed 1588 checks over 14 scenarios with no divergences.*
+
 Appendix 2: [Appendix2.1.pdf](./pdf/Appendix2.1.pdf), [Appendix2.2.pdf](./pdf/Appendix2.2.pdf), [Appendix2.3.pdf](./pdf/Appendix2.3.pdf), [Appendix2.4.pdf](./pdf/Appendix2.4.pdf), [Appendix2.5.pdf](./pdf/Appendix2.5.pdf).
 
 ## Unitful

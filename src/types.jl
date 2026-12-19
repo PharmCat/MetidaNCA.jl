@@ -295,7 +295,7 @@ struct NCAPDResult{T, U} <: AbstractNCAResult{T}
 end
 
 """
-    LimitRule(lloq::T, btmax, atmax, replace_blq::Bool, drop_missing::Bool) 
+    LimitRule(lloq::T, btmax, atmax, replace_blq::Bool, drop_missing::Bool)
 
     LimitRule(lloq::Int, btmax, atmax, replace_blq::Bool, drop_missing::Bool)
 
@@ -304,12 +304,12 @@ end
 * `lloq` - LLOQ - low limit of quantification;
 * `btmax` - value for points before Tmax;
 * `atmax` - value for points after Tmax;
-* `replace_blq` - if `true`, NaN and values < lloq are replaced with `btmax` (before Tmax) and `atmax` (after Tmax);
+* `replace_blq` - if `true`, NaN and values <= lloq are replaced with `btmax` (before Tmax) and `atmax` (after Tmax);
 * `drop_missing` - if `true`, all missing values are dropped.
 
 Rule for PK subject.
 
-* STEP 1: if `replace_blq`, NaN or values < lloq are replaced with `btmax` and `atmax` values;
+* STEP 1: if `replace_blq`, NaN or values <= lloq are replaced with `btmax` and `atmax` values;
 * STEP 2: if `drop_missing`, all missing values are dropped.
 
 See also: [`applylimitrule!`](@ref)

@@ -4,6 +4,8 @@ bin-release/
 [Oo]bj/
 [Bb]in/
 
+./audit
+
 # Other files and folders
 .settings/
 ./docs/src/pdf
