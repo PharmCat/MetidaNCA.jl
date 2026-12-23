@@ -1,7 +1,8 @@
 #using MetidaNCA
 using Test
 using Plots
-using DataFrames, CSV, InlineStrings, Unitful
+using DataFrames, CSV, Unitful
+import InlineStrings: String7
 import TypedTables: Table
 
 path     = dirname(@__FILE__)
@@ -63,7 +64,7 @@ include("refdicts.jl")
     @test MetidaNCA.obsnames(ds[1]) == (:Concentration,)
 
     # pkimport method with keywords
-    @test_nowarn MetidaNCA.pkimport(pkdata2; time = :Time, conc = :Concentration)
+    @test_nowarn MetidaNCA.pkimport(pkdata2; time = :Time, conc = :Concentration, sort = [:Subject, :Formulation])
 
     # Export to tables
     mtds  = MetidaNCA.metida_table(ds)
@@ -254,7 +255,7 @@ include("refdicts.jl")
     @test dsncafromds[:AUClast] ≈ 9585.189297075749
 
     # Test wirh elimination range - start time is NaN
-    dsncafromds2 =  MetidaNCA.nca(missingpk, :Time, :Concentration, intpm = :luld, io = io, verbose = 2, kelauto = false, elimrange = MetidaNCA.ElimRange(kelstart = 13, kelend = 18))
+    dsncafromds2 =  MetidaNCA.nca(missingpk, :Time, :Concentration, intpm = :luld, io = io, verbose = 2, elimrange = MetidaNCA.ElimRange(kelstart = 13, kelend = 18))
     @test dsncafromds2[:AUClast] ≈ 9585.189297075749
 
     dsncafromds =  MetidaNCA.nca(missingpk, :Time, :Concentration;
@@ -1648,6 +1649,10 @@ end
     pk = MetidaNCA.pkimport([0.0, 1, 2], Union{Missing, Float64}[1.0, missing, 3.0])
     MetidaNCA.applylimitrule!(pk, MetidaNCA.LimitRule(replace_blq = false, drop_missing = true))
     @test MetidaNCA.gettime(pk) == [0.0, 2.0]
+
+    empty_time, empty_obs = MetidaNCA.applylimitrule!(Float32[0, 1], Float32[NaN, NaN], MetidaNCA.LimitRule())
+    @test eltype(empty_time) == Float32
+    @test eltype(empty_obs) == Float32
 end
 
 @testset "  kel                                                      " begin
@@ -1885,6 +1890,44 @@ end
     @test_nowarn  pkplt = MetidaNCA.pkplot(ncares4[1], obsname = :Concentration)
     @test_nowarn  pkplt = MetidaNCA.pkplot(ncares4[1], obsname = :LogConcentration)
     @test_nowarn  pkplt = MetidaNCA.pkplot(ncares4[1], obsname = :Concentration, elim = true)
+
+    @testset "  Multi-observation LimitRule                         " begin
+        time = [0.0, 1, 2, 3]
+        c1 = Union{Missing, Float64}[1.0, missing, 3.0, 4.0]
+        c2 = Union{Missing, Float64}[2.0, missing, 6.0, 8.0]
+        subject = MetidaNCA.pkimport(DataFrame(Subject = ones(Int, 4), Time = time, C1 = c1, C2 = c2),
+            :Time, [:C1, :C2], :Subject; warn = false)
+        MetidaNCA.applylimitrule!(subject, MetidaNCA.LimitRule(replace_blq = false, drop_missing = true))
+        @test MetidaNCA.gettime(subject[1]) == [0.0, 2.0, 3.0]
+        @test isequal(MetidaNCA.getobs(subject[1], :C1), [1.0, 3.0, 4.0])
+        @test isequal(MetidaNCA.getobs(subject[1], :C2), [2.0, 6.0, 8.0])
+
+        different = MetidaNCA.pkimport(DataFrame(Subject = ones(Int, 3), Time = time[1:3],
+            C1 = c1[1:3], C2 = [2.0, 4.0, 6.0]), :Time, [:C1, :C2], :Subject; warn = false)
+        MetidaNCA.applylimitrule!(different, MetidaNCA.LimitRule(replace_blq = false, drop_missing = true))
+        @test MetidaNCA.gettime(different[1]) == time[1:3]
+        @test isequal(MetidaNCA.getobs(different[1], :C1), c1[1:3])
+        @test isequal(MetidaNCA.getobs(different[1], :C2), [2.0, 4.0, 6.0])
+
+        replacement = MetidaNCA.pkimport(DataFrame(Subject = ones(Int, 3), Time = time[1:3],
+            C1 = [NaN, 1.0, 2.0], C2 = [NaN, 2.0, 4.0]), :Time, [:C1, :C2], :Subject; warn = false)
+        original = deepcopy(replacement)
+        @test_throws ArgumentError MetidaNCA.applylimitrule!(replacement, MetidaNCA.LimitRule(replace_blq = true, btmax = 0.0, drop_missing = false))
+        @test isequal(replacement[1].obs, original[1].obs)
+        MetidaNCA.applylimitrule!(replacement, MetidaNCA.LimitRule(replace_blq = true, btmax = 0.0, drop_missing = false), :C1)
+        @test MetidaNCA.getobs(replacement[1], :C1)[1] == 0.0
+        @test isnan(MetidaNCA.getobs(replacement[1], :C2)[1])
+
+        mixed = MetidaNCA.pkimport(DataFrame(Subject = ones(Int, 4), Time = time,
+            C1 = [NaN, 1.0, missing, NaN], C2 = [NaN, 2.0, 3.0, missing]),
+            :Time, [:C1, :C2], :Subject; warn = false)
+        MetidaNCA.applylimitrule!(mixed, MetidaNCA.LimitRule(replace_blq = false, drop_missing = true))
+        @test MetidaNCA.gettime(mixed[1]) == time
+        @test isnan(MetidaNCA.getobs(mixed[1], :C1)[1])
+        @test isnan(MetidaNCA.getobs(mixed[1], :C2)[1])
+        @test isnan(MetidaNCA.getobs(mixed[1], :C1)[end])
+        @test ismissing(MetidaNCA.getobs(mixed[1], :C2)[end])
+    end
 
 end
 
@@ -2451,10 +2494,30 @@ end
         @test_throws "Not all time values is unique" MetidaNCA.pkimport(dd, :Time, :C, :Subject)
         @test_throws ErrorException MetidaNCA.pkimport(multtimepk, :Time, :Concentration, :Subject; warn = false)
         # Review: the other import forms accept repeated time values
-        @test_broken try MetidaNCA.pkimport(dd, :Time, :C); false catch e; e isa ErrorException end
-        @test_broken try MetidaNCA.pkimport(dd.Time, dd.C); false catch e; e isa ErrorException end
+        @test_throws ErrorException MetidaNCA.pkimport(dd, :Time, :C)
+        @test_throws ErrorException MetidaNCA.pkimport(dd.Time, dd.C)
         @test try MetidaNCA.pdimport(dd, :Time, :C, :Subject; warn = false); false catch e; e isa ErrorException end
-        @test_broken try MetidaNCA.pdimport(dd.Time, dd.C); false catch e; e isa ErrorException end
+        @test_throws ErrorException MetidaNCA.pdimport(dd.Time, dd.C)
+    end
+
+    @testset "  NCA settings validation                             " begin
+        pk = MetidaNCA.pkimport([0.0, 1, 2, 4, 8], [0.0, 10, 8, 4, 1]; warn = false)
+        upk = MetidaNCA.upkimport([0.0, 1], [1.0, 2], [10.0, 5.0], [100.0, 100.0]; warn = false)
+        pd = MetidaNCA.pdimport([0.0, 1, 2], [1.0, 2.0, 3.0]; warn = false)
+
+        @test_throws ArgumentError MetidaNCA.nca!(pk; this_is_unknown_kwarg = 42, warn = false)
+        @test_throws ArgumentError MetidaNCA.nca!(upk; this_is_unknown_kwarg = 42, warn = false)
+        @test_throws ArgumentError MetidaNCA.nca!(pd; this_is_unknown_kwarg = 42, warn = false)
+        @test_throws ArgumentError MetidaNCA.nca!(pk; calcm = :not_a_method, warn = false)
+        @test_throws ArgumentError MetidaNCA.nca!(pk; intpm = :not_a_method, warn = false)
+        @test_throws ArgumentError MetidaNCA.nca!(pk; adm = :not_a_route, warn = false)
+        @test_throws ArgumentError MetidaNCA.nca!(pk; prtext = :not_a_method, partials = [(1.0, 2.0)], warn = false)
+        @test_throws ArgumentError MetidaNCA.auc([0.0, 1.0], [1.0, 2.0]; calcm = :not_a_method)
+
+        ds = MetidaNCA.DataSet([pk])
+        @test_throws ArgumentError MetidaNCA.nca!(ds; this_is_unknown_kwarg = 42, warn = false)
+        @test_throws ArgumentError MetidaNCA.nca([0.0, 1, 2, 4, 8], [0.0, 10, 8, 4, 1];
+            this_is_unknown_kwarg = 42, warn = false)
     end
 
     @testset "  warnings                                            " begin

@@ -48,6 +48,7 @@ Return AUC. All concentration points included in calculation.
 
 """
 function auc(time::AbstractVector, obs::AbstractVector;  calcm = :lint)
+    checkncamethod(calcm)
     length(time) == length(obs) || error("length(time) != length(obs)")
     length(time) >= 2 || error("length(time) >= 2")
     auc_ = 0.0

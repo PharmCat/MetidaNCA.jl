@@ -5,6 +5,11 @@ function nonunique(v)
     return [x for x in unique(v) if cm[x] > 1]
 end
 
+function checkuniquetime(timevals)
+    allunique(timevals) && return nothing
+    throw(ErrorException("Not all time values is unique ($(nonunique(timevals)))"))
+end
+
 
 
 parse_gkw(s::String) = [Symbol(s)]
@@ -194,6 +199,7 @@ function pkimport(data, time, obs;
     obsvals = [copy(Tables.getcolumn(data, y)) for y in obs]
 
     timevals, obsvals = checkvalues!(Tables.getcolumn(data, time), obsvals; warn = warn, blq = blq)
+    checkuniquetime(timevals)
     
     dosetime_ = makedosetimevec(dosetime, zero(eltype(timevals)))
 
@@ -237,6 +243,7 @@ function pkimport(time, obs;
     checkblq(blq)
 
     timevals = checktimevec(time)
+    checkuniquetime(timevals)
    
     obsvals  = checkobsvec(copy(obs), warn, blq)
 
@@ -342,6 +349,20 @@ Keywords are the same as for the `upkimport(stime, etime, conc, vol; ...)` metho
 function upkimport(data, stime, etime, conc, vol; kwargs...)
     upkimport(Tables.getcolumn(data, stime), Tables.getcolumn(data, etime), Tables.getcolumn(data, conc), Tables.getcolumn(data, vol); kwargs...)
 end
+function checkupkvalues(time, conc, vol)
+    for i = 1:length(time)
+        start, stop = time[i]
+        stop > start || throw(ArgumentError("UPK interval $i must have end time greater than start time ($start, $stop)"))
+        if conc[i] isa Number && !isnanormissing(conc[i]) && conc[i] < zero(conc[i])
+            throw(ArgumentError("UPK concentration must be non-negative at interval $i"))
+        end
+        if vol[i] isa Number && !isnanormissing(vol[i]) && vol[i] <= zero(vol[i])
+            throw(ArgumentError("UPK volume must be positive at interval $i"))
+        end
+    end
+    return nothing
+end
+
 """
     upkimport(stime, etime, conc, vol;
         blq = NaN,
@@ -364,7 +385,7 @@ Keywords:
 * `id` - subject identifier dictionary;
 * `warn` - `false` to suppress warnings.
 
-Start and end times must be consecutive (the start of each interval must equal the end of the previous one) and are sorted by start time.
+Start and end times must be consecutive (the start of each interval must equal the end of the previous one) and are sorted by start time. Every interval must have `end > start`; negative concentrations and non-positive volumes are rejected with `ArgumentError`.
 """
 function upkimport(stime, etime, conc, vol;
     blq = NaN, 
@@ -375,6 +396,7 @@ function upkimport(stime, etime, conc, vol;
 
     checkblq(blq)
 
+    length(stime) == length(etime) == length(conc) == length(vol) || throw(ArgumentError("UPK start, end, concentration and volume vectors must have equal lengths"))
     any(isnanormissing, stime) && error("Some Start Time values is NaN or Missing!")
     any(isnanormissing, etime) && error("Some End Time values is NaN or Missing!")
     timeranges = collect(zip(stime, etime))
@@ -402,6 +424,7 @@ function upkimport(stime, etime, conc, vol;
             timevals_sp[c][1] == timevals_sp[c-1][2] || error("Start time ($(timevals_sp[c][1])) for observation $c not equal End time ($(timevals_sp[c-1][2])) for observation $(c-1)!")
         end
     end
+    checkupkvalues(timevals_sp, concvals_sp, volvals_sp)
     UPKSubject(timevals_sp, concvals_sp, volvals_sp, elimrange,  dosetime, id)
 end
 
@@ -490,16 +513,18 @@ Import single-subject PD data from tabular data `data`, `time` - time column, `o
 
 Keywords are the same as for the `pdimport(data, time, obs, sort; ...)` method, plus `id` for the subject identifier dictionary.
 """
-function pdimport(data, time, obs; blq = nothing, bl = 0, th = 0, id = Dict{Symbol, Any}(), warn = true)
+function pdimport(data, time, obs; blq = nothing, bl = 0, th = 0, dosetime::Union{Nothing, DoseTime} = nothing, id = Dict{Symbol, Any}(), warn = true)
 
     timevals = checktimevec(Tables.getcolumn(data, time))
+    checkuniquetime(timevals)
     obsvals  = checkobsvec(copy(Tables.getcolumn(data, obs)), warn, blq)
+    if isnothing(dosetime) dosetime = DoseTime(NaN, zero(eltype(timevals)), NaN) end
 
     spt = sortperm(timevals)
     permute!(obsvals, spt)
     permute!(timevals, spt)
 
-    pds = PDSubject(timevals, obsvals, bl, th,  id)
+    pds = PDSubject(timevals, obsvals, bl, th, dosetime, id)
 
     pds
 end
@@ -515,15 +540,17 @@ Import single-subject PD data from time vector `time` and observations vector `o
 
 Keywords are the same as for the `pdimport(data, time, obs; ...)` method.
 """
-function pdimport(time, obs; blq = nothing, bl = 0, th = 0, id = Dict{Symbol, Any}(), warn = true)
+function pdimport(time, obs; blq = nothing, bl = 0, th = 0, dosetime::Union{Nothing, DoseTime} = nothing, id = Dict{Symbol, Any}(), warn = true)
     timevals = checktimevec(time)
+    checkuniquetime(timevals)
     obsvals  = checkobsvec(copy(obs), warn, blq)
+    if isnothing(dosetime) dosetime = DoseTime(NaN, zero(eltype(timevals)), NaN) end
 
     spt = sortperm(timevals)
     permute!(obsvals, spt)
     permute!(timevals, spt)
 
-    pds = PDSubject(timevals, obsvals, bl, th,  id)
+    pds = PDSubject(timevals, obsvals, bl, th, dosetime, id)
 
     pds
 end

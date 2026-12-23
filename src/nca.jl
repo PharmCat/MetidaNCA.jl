@@ -1,6 +1,30 @@
 # Pharmacokinetics
 # Makoid C, Vuchetich J, Banakar V. 1996-1999. Basic Pharmacokinetics.
 
+const NCA_CALC_METHODS = (:lint, :logt, :luld, :luldt)
+
+function checkncakwargs(kwargs)
+    isempty(kwargs) || throw(ArgumentError("Unsupported NCA keyword arguments: $(join(sort!(collect(keys(kwargs))), ", "))"))
+    return nothing
+end
+
+function checkncamethod(calcm)
+    calcm in NCA_CALC_METHODS || throw(ArgumentError("Unsupported AUC calculation method: $calcm"))
+    return nothing
+end
+
+function checkncasettings(adm, calcm, intpm, prtext)
+    adm in (:ev, :iv) || throw(ArgumentError("Unsupported administration route: $adm"))
+    checkncamethod(calcm)
+    if !isnothing(intpm) && intpm != :calcm && !(intpm in NCA_CALC_METHODS)
+        throw(ArgumentError("Unsupported interpolation method: $intpm"))
+    end
+    if !isnothing(prtext) && !(prtext in (:err, :last, :extr))
+        throw(ArgumentError("Unsupported partial extrapolation method: $prtext"))
+    end
+    return nothing
+end
+
 function validobsn(time::Vector, obs::Vector)
     if length(time) != length(obs) 
         error("Vector length `time` not equal `obs`") 
@@ -32,7 +56,7 @@ function lastobs(time::Vector{T}, obs::Vector, lasttime) where T <: Number
     error("Observations not found")
 end
 function lastobs(time::Vector{<:Tuple}, obs, vol, lasttime)
-    @inbounds for i = 1:length(time)
+    @inbounds for i = length(time):-1:1
         if time[i][2] <= lasttime && !isnanormissing(obs[i]) && !isnanormissing(vol[i]) return i end
     end
     error("Observations not found")
@@ -349,6 +373,13 @@ function getetimep(::Any, time_cp,  excl::ElimRange)
     return findlast(x -> x <= excl.kelend, time_cp)
 end
 
+@inline function kahanadd(sum, compensation, value)
+    y = value - compensation
+    t = sum + y
+    compensation = (t - sum) - y
+    return t, compensation
+end
+
 # 3
 # Elimination, TlastN, Tlast
 # obs_cp should not include NaN or Missing!
@@ -384,12 +415,40 @@ function step_3_elim!(result, data, adm, tmaxn, time_cp::AbstractVector{T}, obs_
             filter!(x-> obs_cp[x] > zero(O), timep)
 
             if length(timep) > 2
-                logconc    = log.(r_obs_cp)
-                for i = length(timep)-2:-1:1
-                    timepv = view(timep, i:length(timep))
-                    sl = slope(view(r_time_cp, timepv), view(logconc, timepv))
-                    if sl[1] < 0
-                        push!(keldata, time_cp[timep[i]], time_cp[timep[end]], sl[1], sl[2], sl[3], sl[4], sl[5])
+                logconc = log.(r_obs_cp)
+                xview = view(r_time_cp, timep)
+                yview = view(logconc, timep)
+                XYT = promote_type(eltype(xview), eltype(yview))
+                xref = last(xview)
+                yref = last(yview)
+                Σx = zero(XYT)
+                Σy = zero(XYT)
+                Σxy = zero(XYT)
+                Σx2 = zero(XYT)
+                Σy2 = zero(XYT)
+                cx = cy = cxy = cx2 = cy2 = zero(XYT)
+                for i = length(timep):-1:1
+                    Δx = xview[i] - xref
+                    Δy = yview[i] - yref
+                    Σx, cx = kahanadd(Σx, cx, Δx)
+                    Σy, cy = kahanadd(Σy, cy, Δy)
+                    Σxy, cxy = kahanadd(Σxy, cxy, Δx * Δy)
+                    Σx2, cx2 = kahanadd(Σx2, cx2, Δx^2)
+                    Σy2, cy2 = kahanadd(Σy2, cy2, Δy^2)
+                    n = length(timep) - i + 1
+                    if n > 2
+                        x̄ = xref + Σx / n
+                        ȳ = yref + Σy / n
+                        xy = Σxy - Σx * Σy / n
+                        x2 = Σx2 - Σx^2 / n
+                        y2 = Σy2 - Σy^2 / n
+                        a = xy / x2
+                        b = ȳ - a * x̄
+                        r2 = xy^2 / (x2 * y2)
+                        ar = 1 - (1 - r2) * (n - 1) / (n - 2)
+                        if a < 0
+                            push!(keldata, time_cp[timep[i]], time_cp[timep[end]], a, b, r2, ar, n)
+                        end
                     end
                 end
             end
@@ -495,7 +554,7 @@ function nca(args...; blq = NaN, type::Symbol = :bps, bl = 0, th = 0, elimrange 
     elseif type == :ur
         pki    = upkimport(args...; blq = blq, elimrange = elimrange, dosetime = dosetime, warn = warn)
     elseif type == :pd
-        pki    = pdimport(args...; blq = blq, th = th, bl = bl, warn = warn)
+        pki    = pdimport(args...; blq = blq, th = th, bl = bl, dosetime = dosetime, warn = warn)
     end
     nca!(pki; kwargs...)
 end
@@ -682,6 +741,9 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
     io::IO = stdout, 
     modify! = identity,
     kwargs...) where T where OBS
+
+    checkncakwargs(kwargs)
+    checkncasettings(adm, calcm, intpm, prtext)
 
     O = eltype(getobs(data, obs))
 
@@ -1196,6 +1258,9 @@ Results (excretion rates are calculated at the mid-point of each collection inte
 """
 function nca!(data::UPKSubject{Tuple{S, E}, O, VOL, V}, obs::Symbol = NCARESOBS; adm = :ev, calcm = :lint, intpm = nothing, verbose = 0, warn = true, io::IO = stdout, modify! = identity, kwargs...) where S where E where O where VOL where V
 
+    checkncakwargs(kwargs)
+    checkncasettings(adm, calcm, intpm, nothing)
+
     ptype  = promote_type(Float64, S, E, O, VOL)
     ttype  = promote_type(S, E)
     result   = Dict{Symbol, ptype}()
@@ -1392,6 +1457,9 @@ function nca!(data::PDSubject{T,O}, obs::Union{Symbol, Nothing} = nothing;
     warn = true, 
     io::IO = stdout, 
     modify! = identity, kwargs...) where T where O
+
+    checkncakwargs(kwargs)
+    checkncasettings(:ev, calcm, intpm, nothing)
     
     ptype  = promote_type(Float64, T, O)
 
@@ -1477,6 +1545,9 @@ function nca!(data::PDSubject{T,O}, obs::Union{Symbol, Nothing} = nothing;
     if data.dosetime.tau > zero(data.dosetime.tau)
         taufirstp = findfirst(x -> x >= data.dosetime.time, time_cp)
         taulastp  = findlast(x -> x <= data.dosetime.time + data.dosetime.tau, time_cp)
+        if isnothing(taufirstp) || isnothing(taulastp)
+            throw(ArgumentError("Tau interval ($(data.dosetime.time), $(data.dosetime.time + data.dosetime.tau)) does not overlap observations ($(first(time_cp)), $(last(time_cp)))"))
+        end
         taupn = taulastp - taufirstp
 
         aucpartabl_tau  = Array{ptype, 1}(undef, taupn)

@@ -62,7 +62,7 @@ If `replace_blq = true`, NaN values and numeric values at or below `lloq` are re
 ll = LimitRule(; lloq = 0.1, btmax = 0.0, atmax = NaN, replace_blq = true)
 ```
 
-For a `PKSubject` with multiple observation channels, `drop_missing = true` is not supported. Applying the rule mutates the subject; use [`applylimitrule!`](@ref) directly or pass `limitrule` to [`nca!`](@ref).
+For a `PKSubject` with multiple observation channels, BLQ replacement is applied only to the channel selected by `obs` (for example, `applylimitrule!(subject, rule, :C1)`); replacement without a selected channel raises `ArgumentError`. With `drop_missing = true`, a row is removed only when every channel is missing at that row, evaluated after replacement. NaN (BLQ) values are never deleted by this rule. Applying the rule mutates the subject; use [`applylimitrule!`](@ref) directly or pass `limitrule` to [`nca!`](@ref).
 
 See also: [`applylimitrule!`](@ref).
 
@@ -123,7 +123,7 @@ Exclude interpolated points from calculation (add to `excltime`). Elimination pa
 Adjusted R square user to choose best fit.
 
 ```math
-R^2_{adj} = 1 \frac{(1 - R^2) \cdot (n - 1)}{(n - 2)}
+R^2_{adj} = 1 - \frac{(1 - R^2) \cdot (n - 1)}{(n - 2)}
 ```
 
 ### Step 4
