@@ -365,8 +365,11 @@ mutable struct UPKSubject{T <: Tuple{Number, Number}, O <: Union{Number, Missing
     end
     function UPKSubject(time::AbstractVector{Tuple{S,E}}, conc::Vector, vol::Vector, kelrange::ElimRange, dosetime::DoseTime, id::Dict{Symbol, V}) where V where S where E
         ttype = promote_type(S, E)
-
-        UPKSubject(time, conc, vol, kelrange, dosetime, id)
+        converted = Vector{Tuple{ttype, ttype}}(undef, length(time))
+        for i = 1:length(time)
+            converted[i] = (convert(ttype, time[i][1]), convert(ttype, time[i][2]))
+        end
+        UPKSubject(converted, conc, vol, kelrange, dosetime, id)
     end
 end
 

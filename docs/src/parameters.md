@@ -373,7 +373,8 @@ elimination-regression parameters as PK (`:Kel`, `:HL`, `:LZ`, `:LZint`,
 - A zero initial excretion point is added at dose time, or at the start of the
   first interval when it coincides with dose time.
 - Intervals before dose time and intervals with NaN/missing concentrations or
-  volumes are filtered out.
+  volumes are filtered out. Negative concentrations and non-positive volumes are
+  rejected on import with `ArgumentError`.
 
 ### Excretion rate and midpoint
 

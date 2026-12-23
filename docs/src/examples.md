@@ -144,7 +144,7 @@ dsnca[:, :Dose]
 
 ## Set range for elimination
 
-By default no exclusions or range to calculate elimination parameters specified. With [`setkelrange!`](@ref) elimination range and exclusion can be specified for whole subject set or for any selected subjects. The observation number is used to indicate the boundaries of the elimination calculation and the observations to be excluded.
+By default no exclusions or range to calculate elimination parameters specified. With [`setkelrange!`](@ref) elimination range and exclusion can be specified for whole subject set or for any selected subjects. The boundaries of the elimination calculation and the observations to be excluded are specified as real time values in the same time scale as the observations and dose time, not as observation numbers.
 
 ```@example ncaexample
 kr =  ElimRange(kelstart = 4, kelend = 12, kelexcl = Int[5,6])

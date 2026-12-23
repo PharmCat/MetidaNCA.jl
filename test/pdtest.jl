@@ -153,3 +153,25 @@ end
     @test subject.time == [0.0, 2.0]
     @test length(subject.time) == 2
 end
+
+
+@testset "PD dosetime import and tau boundaries" begin
+    dosetime = MetidaNCA.DoseTime(dose = 1, time = 0, tau = 2)
+    result = MetidaNCA.nca([0.0, 1, 2], [1.0, 2.0, 3.0]; type = :pd, dosetime = dosetime, warn = false)
+    @test result.data.dosetime.tau == 2.0
+    @test haskey(result.result, :AUCABLtau)
+
+    table = (time = [0.0, 1, 2], obs = [1.0, 2.0, 3.0])
+    single = MetidaNCA.pdimport(table, :time, :obs; dosetime = dosetime, warn = false)
+    vector = MetidaNCA.pdimport(table.time, table.obs; dosetime = dosetime, warn = false)
+    @test MetidaNCA.getdosetime(single).tau == 2.0
+    @test MetidaNCA.getdosetime(vector).tau == 2.0
+
+    outside = MetidaNCA.pdimport(table.time, table.obs; warn = false)
+    MetidaNCA.setdosetime!(outside, MetidaNCA.DoseTime(dose = 1, time = 10, tau = 2))
+    @test_throws ArgumentError MetidaNCA.nca!(outside; warn = false)
+
+    before = MetidaNCA.pdimport(table.time .+ 10, table.obs; warn = false)
+    MetidaNCA.setdosetime!(before, MetidaNCA.DoseTime(dose = 1, time = 0, tau = 2))
+    @test_throws ArgumentError MetidaNCA.nca!(before; warn = false)
+end

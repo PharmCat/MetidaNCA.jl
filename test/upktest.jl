@@ -106,3 +106,32 @@ end
     @test unit(MetidaNCA.getobs(unitful_subject)[1]) == u"mg/L"
     @test isnan(MetidaNCA.getobs(unitful_subject)[2])
 end
+
+
+@testset "UPK interval and value validation" begin
+    @test_throws ArgumentError MetidaNCA.upkimport([1.0], [1.0], [10.0], [100.0]; warn = false)
+    @test_throws ArgumentError MetidaNCA.upkimport([1.0], [0.0], [10.0], [100.0]; warn = false)
+    @test_throws ArgumentError MetidaNCA.upkimport([0.0], [1.0], [-10.0], [100.0]; warn = false)
+    @test_throws ArgumentError MetidaNCA.upkimport([0.0], [1.0], [10.0], [-100.0]; warn = false)
+    @test_throws ArgumentError MetidaNCA.upkimport([0.0], [1.0], [10.0], [0.0]; warn = false)
+    @test_throws ArgumentError MetidaNCA.upkimport([0.0], [1.0, 2.0], [10.0], [100.0]; warn = false)
+
+    source_conc = [0.0]
+    source_vol = [100.0]
+    subject = MetidaNCA.upkimport([0.0], [1.0], source_conc, source_vol; warn = false)
+    result = MetidaNCA.nca!(subject; warn = false)
+    @test result[:AR] == 0.0
+    @test result[:Vol] == 100.0
+    @test source_conc == [0.0]
+    @test source_vol == [100.0]
+end
+
+
+@testset "UPK abstract tuple vector and last observation" begin
+    intervals = view([(0.0, 1.0), (1.0, 2.0)], 1:2)
+    subject = MetidaNCA.UPKSubject(intervals, [10.0, 5.0], [100.0, 100.0],
+        MetidaNCA.ElimRange(), MetidaNCA.DoseTime(), Dict{Symbol, Any}())
+    @test MetidaNCA.gettime(subject) == [(0.0, 1.0), (1.0, 2.0)]
+    @test MetidaNCA.lastobs([(0.0, 1.0), (1.0, 2.0), (2.0, 4.0)],
+        [10.0, 8.0, 4.0], [100.0, 100.0, 100.0], 2.0) == 2
+end
