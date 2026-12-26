@@ -9,7 +9,7 @@ import RecipesBase: plot!, plot
 import Statistics: mean, quantile
 import Base: length, push!, resize!, ht_keyindex, convert, first, display, show
 import MetidaBase
-import MetidaBase: Tables, StatsBase, PrecompileTools,
+import MetidaBase: Tables, PrecompileTools,
 AbstractIdData,
 AbstractSubject,
 DataSet,
