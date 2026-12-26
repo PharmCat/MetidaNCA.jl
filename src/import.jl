@@ -1,7 +1,10 @@
 # Fills dictionary d with indexes of individual values
 
 function nonunique(v)
-    cm = StatsBase.countmap(v)
+    cm = Dict{eltype(v), Int}()
+    for x in v
+        cm[x] = get(cm, x, 0) + 1
+    end
     return [x for x in unique(v) if cm[x] > 1]
 end
 
