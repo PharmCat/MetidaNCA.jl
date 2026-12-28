@@ -96,7 +96,7 @@ See also: [`setdosetime!`](@ref).
 
 ### Step 1
 
-Filter all values before dose time and `NaN` or `missing` values after last measurable concentration.
+Filter all values before dose time, `missing` values? negative values and values after last measurable concentration.
 If TAU set, calculate start and end timepoints for AUCtau.
 
 !!! note
@@ -104,7 +104,7 @@ If TAU set, calculate start and end timepoints for AUCtau.
 
 ### Step 2
 
-Cmax, Tmax calculation. Interpolate `NaN` and `missing` values.
+Cmax, Tmax calculation. Apply `limitrule` and drop all non-numeric values (NaN).
 
 !!! note
     If more than one maximum - only first observation used for define Tmax.

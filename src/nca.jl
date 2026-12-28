@@ -320,36 +320,26 @@ end
 ################################################################################
 # 1
 # Make observation vector and time vector, no points befor Dosetime and nopoints after last nonmissing concentration
-function step_1_filterpksubj(_time::AbstractVector{T1}, _obs::AbstractVector{T2}, dosetime, lasttime) where T1 where T2
+# drop missings 
+function step_1_filterpksubj(_time::AbstractVector{T1}, _obs::AbstractVector{T2}, dosetime, lasttime, dropnegative::Bool = true) where T1 where T2
     fobs     = firstobs(_time, _obs, dosetime)
     li       = lastobs(_time, _obs, lasttime)
     if li < fobs
         error("Wrong observations range; first number = $fobs, last observation namer = $li")
     end
-    n        = li - fobs + 1
-    obstype  = typeof(zero(T2))
-    nanobst  = NaN * zero(T2)
-
-    time     = Vector{T1}(undef, n)
-    obs      = Vector{obstype}(undef, n)
-    inds     = Vector{Int}(undef, 0)
-
-    ii       = 0
-
+    inds = Int[]
     for i = fobs:li
-        ii += 1
-        time[ii] = _time[i]
-        if isnanormissing(_obs[i])
-            obs[ii] = nanobst
-            push!(inds, ii)
-        else
-            obs[ii] = _obs[i]
+        if !(ismissing(_obs[i]) || (dropnegative && _obs[i] < zero(T2)))
+            push!(inds, i)
         end
     end
-    time, obs, inds # return time, obs, and NaN or Missing value list
+    time = _time[inds]
+    obs  = Vector{typeof(zero(T2))}(undef, length(inds))
+    copyto!(obs, view(_obs, inds))
+    time, obs  # return time, obs 
 end
 #2
-
+#=
 function step_2_interpolate!(time, obs::AbstractVector{T}, inds, tmaxn, intpm) where T
     if length(inds) > 0
         vals = Vector{T}(undef, length(inds))
@@ -364,7 +354,7 @@ function step_2_interpolate!(time, obs::AbstractVector{T}, inds, tmaxn, intpm) w
         end
     end
 end
-
+=#
 
 function getstimep(::Any, time_cp, excl::ElimRange)
     return findfirst(x -> x >= excl.kelstart, time_cp)
@@ -794,23 +784,22 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
 
     
 ################################################################################
-    # STEP 1 FILTER ALL BEFORE DOSETIME AND ALL NAN OR MISSING VALUES
+    # STEP 1 FILTER ALL BEFORE DOSETIME AND AFTER LAST TIME
     if validobsn(gettime(data), getobs(data, obs)) == 0
         return NCAPKResult(data, options, result)
     end
-    time_cp, obs_cp, einds = step_1_filterpksubj(gettime(data), getobs(data, obs), used_dosetime_time, lasttime)
-    if !isnothing(limitrule)
-        applylimitrule!(time_cp, obs_cp, limitrule)
-    end 
+    # 1.1 
+    time_cp, obs_cp = step_1_filterpksubj(gettime(data), getobs(data, obs), used_dosetime_time, lasttime, true)
+    
     if length(obs_cp) < 2
         return NCAPKResult(data, options, result)
     end
-################################################################################
-    # STEP 2 - CMAX TMAX FOR TAU RANGE Clast Tlast; interpolate NaN and missings
-    #result[:Obsnum] = obsnum = length(obs_cp)
-    result[:Obsnum] = validobsn(time_cp, obs_cp)
-    # If TAU set, calculates start and end timepoints for AUCtau
 
+    
+################################################################################
+    # STEP 2 - CMAX TMAX FOR TAU RANGE Clast Tlast;
+    # 2.1 If TAU set, calculates start and end timepoints for AUCtau
+    # Calc Cmax / Tmax
     if  used_dosetime_tau > zero(typeof(used_dosetime_tau))
         taulastp = findlast(x -> x <= used_dosetime_time + used_dosetime_tau, time_cp)
         result[:Cmax], result[:Tmax], tmaxn, result[:Ctaumin] = ctmax(time_cp, obs_cp, taulastp)
@@ -818,9 +807,31 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
         taulastp = length(obs_cp)
         result[:Cmax], result[:Tmax], tmaxn, _cmin = ctmax(time_cp, obs_cp)
     end
-    
-
-    step_2_interpolate!(time_cp, obs_cp, einds, tmaxn, intpm)
+    # 2.2
+    einds = Int[]
+    if !isnothing(limitrule)
+        for i = 1:length(obs_cp)
+            if isnan(obs_cp[i]) || obs_cp[i] <= limitrule.lloq
+                if limitrule.replace_blq
+                    if i <= tmaxn
+                        obs_cp[i] = limitrule.btmax
+                    else
+                        obs_cp[i] = limitrule.atmax
+                    end
+                end
+                push!(einds, i)
+            end
+        end
+    end
+    naninds = findall(isnan, obs_cp)
+    if length(naninds) > 0
+        deleteat!(time_cp, naninds)
+        deleteat!(obs_cp, naninds)
+        setdiff!(einds, naninds)
+    end
+    sort!(einds)
+    # 2.4
+    result[:Obsnum] = length(obs_cp) - length(einds)
 
 ################################################################################
     # STEP 3
@@ -1452,7 +1463,7 @@ If `tau > 0`, the same parameters are additionally calculated for the dosing
 interval and returned with the `tau` suffix (e.g. `AUCABLtau`, `TABLtau`).
 """
 function nca!(data::PDSubject{T,O}, obs::Union{Symbol, Nothing} = nothing; 
-    calcm = :lint, intpm = nothing,
+    calcm = :lint, intpm = nothing, 
     verbose = 0, 
     warn = true, 
     io::IO = stdout, 
@@ -1488,10 +1499,18 @@ function nca!(data::PDSubject{T,O}, obs::Union{Symbol, Nothing} = nothing;
 ################################################################################
     # STEP 1 FILTER ALL BEFORE DOSETIME AND ALL NAN OR MISSING VALUES
     if validobsn(gettime(data), getobs(data)) == 0 return NCAPDResult(data, options, result) end
-    time_cp, obs_cp, einds = step_1_filterpksubj(gettime(data), getobs(data), first(gettime(data)), last(gettime(data)))
+    time_cp, obs_cp = step_1_filterpksubj(gettime(data), getobs(data), first(gettime(data)), last(gettime(data)), false)
     if length(obs_cp) < 2
         return NCAPDResult(data, options, result)
     end
+
+    naninds = findall(isnan, obs_cp)
+    if length(naninds) > 0
+        deleteat!(time_cp, naninds)
+        deleteat!(obs_cp, naninds)
+    end
+
+
 ################################################################################
     result[:Obsnum] = obsnum = length(obs_cp)
 
@@ -1503,9 +1522,8 @@ function nca!(data::PDSubject{T,O}, obs::Union{Symbol, Nothing} = nothing;
     result[:Rmax], result[:Tmax], tmaxn, result[:Rmin] = ctmax(time_cp, obs_cp, length(obs_cp))
 
 
-    
     # ALL NAN AND MISSING VALUES LINEAR INTERPOLATED
-    step_2_interpolate!(time_cp, obs_cp, einds, 1, :lint)
+    #step_2_interpolate!(time_cp, obs_cp, einds, 1, :lint)
 
     aucpartabl  = Array{ptype, 1}(undef, obsnum - 1)
     aucpartbbl  = Array{ptype, 1}(undef, obsnum - 1)
