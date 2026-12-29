@@ -29,7 +29,7 @@
 end
 
 
-@testset "UPK filtering and interval boundaries" begin
+@testset "UPK filtering and interval boundaries                      " begin
     subject = MetidaNCA.upkimport([0.0, 1, 2], [1.0, 2, 4],
         Union{Missing, Float64}[10.0, missing, 1.0], [100.0, 100, 50];
         dosetime = MetidaNCA.DoseTime(dose = 2000, time = 0))
@@ -39,18 +39,23 @@ end
 end
 
 
-@testset "UPK amount recovered after missing-value filtering" begin
+@testset "UPK amount recovered after missing-value filtering         " begin
     stime = [0.0, 1, 2]
     etime = [1.0, 2, 4]
     vol = [100.0, 100, 50]
     dosetime = MetidaNCA.DoseTime(dose = 2000, time = 0)
 
-    for conc in (Union{Missing, Float64}[10.0, missing, 1.0], [10.0, NaN, 1.0])
-        result = MetidaNCA.nca!(MetidaNCA.upkimport(stime, etime, conc, vol; dosetime = dosetime); warn = false)
-        @test result[:AR] == 1050.0
-        @test result[:Vol] == 150.0
-        @test result[:Prec] == 52.5
-    end
+    missing_result = MetidaNCA.nca!(MetidaNCA.upkimport(stime, etime,
+        Union{Missing, Float64}[10.0, missing, 1.0], vol; dosetime = dosetime); warn = false)
+    @test missing_result[:AR] == 1050.0
+    @test missing_result[:Vol] == 150.0
+    @test missing_result[:Prec] == 52.5
+
+    blq_result = MetidaNCA.nca!(MetidaNCA.upkimport(stime, etime,
+        [10.0, NaN, 1.0], vol; dosetime = dosetime); warn = false)
+    @test blq_result[:AR] == 1050.0
+    @test blq_result[:Vol] == 250.0
+    @test blq_result[:Prec] == 52.5
 
     result = MetidaNCA.nca!(MetidaNCA.upkimport(stime, etime, [10.0, 5.0, 1.0],
         Union{Missing, Float64}[100.0, missing, 50.0]; dosetime = dosetime); warn = false)
@@ -71,7 +76,7 @@ end
 end
 
 
-@testset "UPK BLQ import" begin
+@testset "UPK BLQ import                                             " begin
     stime = [0.0, 1, 2]
     etime = [1.0, 2, 4]
     vol = [100.0, 100, 50]
@@ -84,7 +89,7 @@ end
     labelled_result = MetidaNCA.nca!(labelled; warn = false)
     numeric_result = MetidaNCA.nca!(numeric; warn = false)
     @test labelled_result[:AR] == numeric_result[:AR] == 1050.0
-    @test labelled_result[:Vol] == numeric_result[:Vol] == 150.0
+    @test labelled_result[:Vol] == numeric_result[:Vol] == 250.0
     @test labelled_result[:Prec] == numeric_result[:Prec] == 52.5
     @test isnan(MetidaNCA.getobs(numeric)[2])
 
@@ -107,11 +112,32 @@ end
     @test isnan(MetidaNCA.getobs(unitful_subject)[2])
 end
 
+@testset "UPK BLQ replacement and excretion-rate recalculation       " begin
+    dosetime = MetidaNCA.DoseTime(dose = 2000, time = 0)
+    allblq = MetidaNCA.nca!(MetidaNCA.upkimport([0.0, 1, 2], [1.0, 2, 4],
+        [NaN, NaN, NaN], [100.0, 100, 50]; dosetime = dosetime); warn = false)
+    @test allblq[:AR] == 0.0
+    @test allblq[:Vol] == 250.0
+    @test allblq[:AUCall] == 0.0
+    @test !haskey(allblq.result, :Rlast)
+    @test !haskey(allblq.result, :AUClast)
+    @test !haskey(allblq.result, :Kel)
 
-@testset "UPK interval and value validation" begin
+    rule = MetidaNCA.LimitRule(lloq = 0.0, btmax = 0.0, atmax = 100.0, replace_blq = true)
+    custom = MetidaNCA.nca!(MetidaNCA.upkimport([0.0, 1, 2, 3, 4], [1.0, 2, 3, 4, 5],
+        [10.0, NaN, 4.0, 2.0, 1.0], fill(100.0, 5); dosetime = dosetime); limitrule = rule, warn = false)
+    @test custom[:Maxrate] == 10000.0
+    @test custom[:Kel] ≈ log(2)
+end
+
+
+@testset "UPK interval and value validation                          " begin
     @test_throws ArgumentError MetidaNCA.upkimport([1.0], [1.0], [10.0], [100.0]; warn = false)
     @test_throws ArgumentError MetidaNCA.upkimport([1.0], [0.0], [10.0], [100.0]; warn = false)
     @test_throws ArgumentError MetidaNCA.upkimport([0.0], [1.0], [-10.0], [100.0]; warn = false)
+    @test_throws ArgumentError MetidaNCA.upkimport([0.0], [1.0], [Inf], [100.0]; warn = false)
+    @test_throws ArgumentError MetidaNCA.upkimport([0.0], [1.0], [10.0], [Inf]; warn = false)
+    @test_throws ErrorException MetidaNCA.upkimport([0.0], [Inf], [10.0], [100.0]; warn = false)
     @test_throws ArgumentError MetidaNCA.upkimport([0.0], [1.0], [10.0], [-100.0]; warn = false)
     @test_throws ArgumentError MetidaNCA.upkimport([0.0], [1.0], [10.0], [0.0]; warn = false)
     @test_throws ArgumentError MetidaNCA.upkimport([0.0], [1.0, 2.0], [10.0], [100.0]; warn = false)
@@ -126,8 +152,7 @@ end
     @test source_vol == [100.0]
 end
 
-
-@testset "UPK abstract tuple vector and last observation" begin
+@testset "UPK abstract tuple vector and last observation             " begin
     intervals = view([(0.0, 1.0), (1.0, 2.0)], 1:2)
     subject = MetidaNCA.UPKSubject(intervals, [10.0, 5.0], [100.0, 100.0],
         MetidaNCA.ElimRange(), MetidaNCA.DoseTime(), Dict{Symbol, Any}())

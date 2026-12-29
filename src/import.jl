@@ -53,6 +53,7 @@ end
 function checktimevec(vec::AbstractVector)
     timevals = identity.(vec)
     eltype(timevals) <: Number || error("Some time values not a number ($(eltype(timevals))))!")
+    any(x -> !isfinite(x), timevals) && throw(ArgumentError("Time values must be finite"))
     return timevals
 end
 
@@ -78,7 +79,7 @@ end
     pkimport(data, time, obs, sort;
         blq = NaN,
         covars = [],
-        elimrange = ElimRange(),
+        elimrange = nothing,
         dosetime = nothing,
         warn = true,
         units = nothing)
@@ -113,7 +114,7 @@ See also: [`ElimRange`](@ref), [`DoseTime`](@ref), [`LimitRule`](@ref).
 function pkimport(data, time, obs, sort;
     blq = NaN,
     covars = [],
-    elimrange = ElimRange(), 
+    elimrange = nothing,
     dosetime = nothing, 
     warn = true, 
     nutcfunk = last,
@@ -162,7 +163,6 @@ function pkimport(data, time, obs, sort;
         permute!(v, sortperm(timevals))
         timevals_spv = view(timec, v)
         obsvals_spv  = [view(Tables.getcolumn(data, y), v) for y in obs]
-        
 
         timevals_sp, obsvals_sp = checkvalues!(timevals_spv, obsvals_spv; warn = warn, blq = blq)
 
@@ -171,8 +171,14 @@ function pkimport(data, time, obs, sort;
         else
             covars_v = nothing
         end
- 
-        sdata[i] = PKSubject(timevals_sp, (; zip(obs, obsvals_sp)...), covars_v, elimrange,  dosetime_, Dict(sort .=> k))
+        if isnothing(elimrange)
+            T_TYPE      = eltype(timevals_sp)
+            zero_t_type = zero(T_TYPE)
+            elimrange_ = ElimRange(zero_t_type, zero_t_type, true, T_TYPE[])
+        else
+            elimrange_ = deepcopy(elimrange)
+        end
+        sdata[i] = PKSubject(timevals_sp, (; zip(obs, obsvals_sp)...), covars_v, elimrange_,  dosetime_, Dict(sort .=> k))
         i += one(Int)
     end
     ds = DataSet(identity.(sdata))
@@ -183,7 +189,7 @@ end
 """
     pkimport(data, time, obs;
         blq = NaN,
-        elimrange = ElimRange(),
+        elimrange = nothing,
         dosetime = nothing,
         id = Dict{Symbol, Any}(),
         warn = true)
@@ -193,7 +199,7 @@ Import single-subject PK data from tabular data `data`, `time` - time column, `o
 Keywords are the same as for the `pkimport(data, time, obs, sort; ...)` method; `id` sets the subject identifier dictionary.
 """
 function pkimport(data, time, obs; 
-    blq = NaN, elimrange = ElimRange(), dosetime = nothing, id = Dict{Symbol, Any}(), warn = true)
+    blq = NaN, elimrange = nothing, dosetime = nothing, id = Dict{Symbol, Any}(), warn = true)
     
     checkblq(blq)
     
@@ -223,6 +229,10 @@ function pkimport(data, time, obs;
         sort!(dosetime_, by = x -> x.time)
     end
 
+    if isnothing(elimrange)
+        T = eltype(timevals)
+        elimrange = ElimRange(zero(T), zero(T), true, T[])
+    end
     pks = PKSubject(timevals, (; zip(obs, obsvals)...), elimrange,  dosetime_, id)
 
     pks
@@ -231,7 +241,7 @@ end
     pkimport(time, obs;
         blq = NaN,
         obsname = NCARESOBS,
-        elimrange = ElimRange(),
+        elimrange = nothing,
         dosetime = nothing,
         id = Dict{Symbol, Any}(),
         warn = true)
@@ -241,7 +251,7 @@ Import single-subject PK data from time vector `time` and concentration vector `
 Keywords: `blq` - BLQ value (`NaN` or a string label, default `NaN`); `obsname` - name of the observation; `elimrange` - elimination range settings; `dosetime` - dose and dose time (`nothing` default creates a dose time of zero with dose `NaN`); `id` - subject identifier dictionary; `warn` - `false` to suppress warnings.
 """
 function pkimport(time, obs; 
-    blq = NaN, obsname = NCARESOBS, elimrange = ElimRange(), dosetime = nothing, id = Dict{Symbol, Any}(), warn = true)
+    blq = NaN, obsname = NCARESOBS, elimrange = nothing, dosetime = nothing, id = Dict{Symbol, Any}(), warn = true)
     
     checkblq(blq)
 
@@ -266,6 +276,10 @@ function pkimport(time, obs;
                 break
             end
         end
+    end
+    if isnothing(elimrange)
+        T = eltype(timevals)
+        elimrange = ElimRange(zero(T), zero(T), true, T[])
     end
     pks = PKSubject(timevals, NamedTuple{(obsname,)}((obsvals,)), elimrange, dosetime_, id)
 
@@ -355,12 +369,15 @@ end
 function checkupkvalues(time, conc, vol)
     for i = 1:length(time)
         start, stop = time[i]
+        isfinite(start) && isfinite(stop) || throw(ArgumentError("UPK interval $i must have finite boundaries ($start, $stop)"))
         stop > start || throw(ArgumentError("UPK interval $i must have end time greater than start time ($start, $stop)"))
-        if conc[i] isa Number && !isnanormissing(conc[i]) && conc[i] < zero(conc[i])
-            throw(ArgumentError("UPK concentration must be non-negative at interval $i"))
+        if conc[i] isa Number && !isnanormissing(conc[i])
+            isfinite(conc[i]) || throw(ArgumentError("UPK concentration must be finite at interval $i"))
+            conc[i] < zero(conc[i]) && throw(ArgumentError("UPK concentration must be non-negative at interval $i"))
         end
-        if vol[i] isa Number && !isnanormissing(vol[i]) && vol[i] <= zero(vol[i])
-            throw(ArgumentError("UPK volume must be positive at interval $i"))
+        if vol[i] isa Number && !isnanormissing(vol[i])
+            isfinite(vol[i]) || throw(ArgumentError("UPK volume must be finite at interval $i"))
+            vol[i] <= zero(vol[i]) && throw(ArgumentError("UPK volume must be positive at interval $i"))
         end
     end
     return nothing
@@ -369,7 +386,7 @@ end
 """
     upkimport(stime, etime, conc, vol;
         blq = NaN,
-        elimrange = ElimRange(),
+        elimrange = nothing,
         dosetime = nothing,
         id = Dict{Symbol, Any}(),
         warn = true)
@@ -388,11 +405,11 @@ Keywords:
 * `id` - subject identifier dictionary;
 * `warn` - `false` to suppress warnings.
 
-Start and end times must be consecutive (the start of each interval must equal the end of the previous one) and are sorted by start time. Every interval must have `end > start`; negative concentrations and non-positive volumes are rejected with `ArgumentError`.
+Start and end times must be consecutive (the start of each interval must equal the end of the previous one) and are sorted by start time. Every interval must have finite boundaries with `end > start`; negative or infinite concentrations and non-positive or infinite volumes are rejected with `ArgumentError`. If `elimrange = nothing` (default), an automatic range with the observation time type is created.
 """
 function upkimport(stime, etime, conc, vol;
     blq = NaN, 
-    elimrange = ElimRange(), 
+    elimrange = nothing,
     dosetime = nothing, 
     id = Dict{Symbol, Any}(), 
     warn = true)
@@ -400,8 +417,8 @@ function upkimport(stime, etime, conc, vol;
     checkblq(blq)
 
     length(stime) == length(etime) == length(conc) == length(vol) || throw(ArgumentError("UPK start, end, concentration and volume vectors must have equal lengths"))
-    any(isnanormissing, stime) && error("Some Start Time values is NaN or Missing!")
-    any(isnanormissing, etime) && error("Some End Time values is NaN or Missing!")
+    any(x -> isnanormissing(x) || isinf(x), stime) && error("Some Start Time values is NaN, Inf or Missing!")
+    any(x -> isnanormissing(x) || isinf(x), etime) && error("Some End Time values is NaN, Inf or Missing!")
     timeranges = collect(zip(stime, etime))
     sp = sortperm(stime)
     timevals_sp = timeranges[sp]
@@ -428,6 +445,9 @@ function upkimport(stime, etime, conc, vol;
         end
     end
     checkupkvalues(timevals_sp, concvals_sp, volvals_sp)
+    if isnothing(elimrange)
+        elimrange = ElimRange(zerotime, zerotime, true, time_type[])
+    end
     UPKSubject(timevals_sp, concvals_sp, volvals_sp, elimrange,  dosetime, id)
 end
 

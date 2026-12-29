@@ -147,7 +147,7 @@ end
 end
 
 
-@testset "PD LimitRule drop_missing" begin
+@testset "PD LimitRule drop_missing                                  " begin
     subject = MetidaNCA.pdimport([0.0, 1, 2], Union{Missing, Float64}[1.0, missing, 3.0])
     MetidaNCA.applylimitrule!(subject, MetidaNCA.LimitRule(replace_blq = false, drop_missing = true))
     @test subject.time == [0.0, 2.0]
@@ -155,7 +155,7 @@ end
 end
 
 
-@testset "PD dosetime import and tau boundaries" begin
+@testset "PD dosetime import and tau boundaries                      " begin
     dosetime = MetidaNCA.DoseTime(dose = 1, time = 0, tau = 2)
     result = MetidaNCA.nca([0.0, 1, 2], [1.0, 2.0, 3.0]; type = :pd, dosetime = dosetime, warn = false)
     @test result.data.dosetime.tau == 2.0
