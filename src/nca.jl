@@ -704,9 +704,10 @@ Non-compartmental (NCA) analysis of a single PK subject.
   `:extr` and `:pred` return `NaN` if `Kel` is not calculated, except for
   `blqextr = :zero` with a terminal BLQ run, which does not require `Kel`;
 * `blqextr` - terminal-BLQ handling for `prtext = :extr`:
-    - `:ignore` (default) - ignore the tail after `Tlast` and extrapolate from
-      the actual `Clast`;
-    - `:zero` - use zero concentration from the first terminal BLQ observation;
+    - `:ignore` (default) - ignore the tail after the last positive quantifiable
+      observation (`Tlast`) and extrapolate from actual `Clast`;
+    - `:zero` - use zero concentration from the first terminal BLQ observation
+      (`Tzero`), retaining any measured zero before `Tzero`;
     - `:keep` - compatibility mode: retain terminal BLQ working concentrations
       and extrapolate from the last observation;
   without a terminal BLQ run all modes are equivalent; `blqextr` does not affect
@@ -1195,7 +1196,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
             elseif prtext == :last
                 aucpartial = observedpart(stime, last(time_cp))
             elseif prtext == :extr && blqextr == :zero && terminalblq
-                aucpartial = observedpart(stime, last(time_cp))
+                aucpartial = observedpart(stime, time_cp[firstblqn])
             else
                 if prtext == :pred || (prtext == :extr && blqextr == :ignore && terminalblq)
                     tailn = tlastn

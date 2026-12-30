@@ -175,8 +175,8 @@ When `prtext = :extr` crosses the last observation, `blqextr` defines:
 
 | Value | Rule |
 |:---|:---|
-| `:ignore` | Exclude the tail after `Tlast`, including measured zeros and terminal BLQ values; extrapolate from the actual `Clast` using predicted boundary concentrations. |
-| `:zero` | Integrate observations through the first terminal BLQ and set the concentration to zero from that point onward; no regression-based tail is added. |
+| `:ignore` | Exclude the tail after the last positive quantifiable observation (`Tlast`, `Clast`), including measured zeros and terminal BLQ values; extrapolate from actual `Clast` using predicted boundary concentrations. |
+| `:zero` | Integrate observations through the first terminal BLQ (`Tzero`) and set the concentration to zero from that point onward; a measured zero before `Tzero` remains an observation, and no regression-based tail is added. |
 | `:keep` | Compatibility mode: retain terminal BLQ values as ordinary working concentrations (zero under the default replacement) and extrapolate from the last observation. |
 
 The default and primary policy is `blqextr = :ignore`. The `:keep` mode is

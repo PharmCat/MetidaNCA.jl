@@ -1633,6 +1633,19 @@ end
         suffix_result = MetidaNCA.nca!(zero_subject; limitrule = nan_positive_rule,
             partials = [(4.5, 8)], prtext = :extr, blqextr = :zero, warn = false)
         @test suffix_result[Symbol("AUC_4.5_8")] == 1.125
+
+        zero_rule = MetidaNCA.LimitRule(lloq = 0.0, btmax = 0.0, atmax = 0.0,
+            replace_blq = true, drop_missing = true)
+        for (blqextr, expected) in ((:ignore, 18.15625), (:zero, 14.0), (:keep, 14.0625))
+            result = MetidaNCA.nca!(zero_subject; limitrule = zero_rule, adm = :iv, calcm = :lint,
+                partials = [(0, 8)], prtext = :extr, blqextr = blqextr, warn = false)
+            @test result[:AUC_0_8] ≈ expected
+        end
+        for blqextr in (:ignore, :zero, :keep)
+            result = MetidaNCA.nca!(zero_subject; limitrule = zero_rule, adm = :iv, calcm = :lint,
+                partials = [(0, 8)], prtext = :pred, blqextr = blqextr, warn = false)
+            @test result[:AUC_0_8] ≈ 13 + 1.9375 / log(2)
+        end
     end
 
     @testset "Time origin, missing, Unitful and forwarding" begin

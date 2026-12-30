@@ -379,8 +379,9 @@ the measured profile are handled according to `prtext`:
 - `:pred` — the terminal exponential model is integrated analytically from
   `Clast_pred` at `Tlast`, independently of `blqextr`.
 
-For `prtext = :extr`, `blqextr = :ignore` (default) excludes the tail after
-`Tlast`, `:zero` sets concentration to zero from the first terminal BLQ, and
+For `prtext = :extr`, `blqextr = :ignore` (default) excludes the tail after the
+last positive quantifiable observation (`Tlast`), `:zero` sets concentration to
+zero from the first terminal BLQ (`Tzero`), and
 `:keep` preserves the earlier behavior of extrapolating from the last working
 observation. `:extr` and `:pred` return `NaN` without terminal regression;
 `:zero` with a terminal BLQ run does not require `Kel`. See the
