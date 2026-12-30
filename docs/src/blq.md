@@ -4,7 +4,7 @@
     This page describes the implemented plasma-PK default and the explicit UPK
     conventions for version 0.10. The analytical examples below are covered by
     regression tests. [Implementation status](@ref blq_implementation_status)
-    lists the remaining limitation.
+    summarizes the covered behavior.
 
 ## Purpose and scope
 
@@ -148,45 +148,43 @@ retained BLQ observations replaced by zero do extend it.
 
 The default is `:err`. With `:last`, truncation at a trailing BLQ sample
 corresponds to `AUCall`, not `AUClast`, for a window starting at dose time.
-With `:extr`, actual values, including BLQ as zero, are used inside the
-observed range. Beyond the last actual observation, `Kel` is required and the
-terminal regression determines the extrapolated segment, with predicted
-concentrations at its boundaries or an analytic exponential integral. An
-observed trailing BLQ zero is not the starting concentration of an
-exponential tail. Without `Kel`, the partial AUC is not calculated.
+`:nan` affects only the window whose endpoint crosses the observed range; other
+windows in the same call are calculated normally.
 
-With `:pred`, the tail starts at `Tlast` from `Clast_pred` and requires a
-successful terminal regression. For a finite endpoint `t`, its area is
-`Clast_pred / Kel * (1 - exp(-Kel * (t - Tlast)))`; the infinite tail is
-`Clast_pred / Kel`. No trapezoid from an observed trailing BLQ zero is added.
-Thus `:pred` follows the primary `:ignore` semantics for a terminal BLQ run.
+With `:extr`, the terminal regression determines predicted concentrations at
+the extrapolated boundaries and `calcm` integrates that segment. `blqextr`
+selects the observed base and the start of this segment as described below.
+With `:pred`, observed integration stops at `Tlast`; the tail starts from
+`Clast_pred` and is integrated analytically. For a start `t_start = max(t1,
+Tlast)` and finite endpoint `t2`, its area is
+`Cpred(t_start) / Kel * (1 - exp(-Kel * (t2 - t_start)))`. No trapezoid from an
+observed trailing BLQ zero is added, and `blqextr` does not change `:pred`.
 
-`:nan` and `:pred` are documented target extensions. The current 0.10
-implementation accepts only `:err`, `:last`, and `:extr`; passing `:nan` or
-`:pred` raises `ArgumentError`.
+`:extr` and `:pred` return `NaN` for the affected window without a successful
+terminal regression. The exception is `:extr` with `blqextr = :zero` and an
+actual terminal BLQ run: its zero tail and observed area do not require `Kel`.
 
 ### Terminal BLQ during extrapolation
 
-Terminal BLQ values are the uninterrupted BLQ run after the last positive
-quantifiable observation. When `prtext = :extr` crosses this run, the
-extrapolation policy defines the following modes:
+A terminal BLQ run is the uninterrupted BLQ suffix ending at the last retained
+observation. It is identified from BLQ markers, not replacement values, so a
+custom positive `atmax` does not change its classification. A measured zero
+before the first BLQ is not part of this suffix.
+
+When `prtext = :extr` crosses the last observation, `blqextr` defines:
 
 | Value | Rule |
 |:---|:---|
-| `:ignore` | Extrapolate from the last quantifiable observation preceding the terminal BLQ run; terminal BLQ values do not anchor or truncate the extrapolated profile. |
-| `:zero` | Set the concentration to zero starting at the first terminal BLQ; no positive exponential tail is added after that point. |
-| `:keep` | Compatibility mode: extrapolate the concentration while treating terminal BLQ values as ordinary working concentrations (zero under the default BLQ replacement). |
+| `:ignore` | Exclude the tail after `Tlast`, including measured zeros and terminal BLQ values; extrapolate from the actual `Clast` using predicted boundary concentrations. |
+| `:zero` | Integrate observations through the first terminal BLQ and set the concentration to zero from that point onward; no regression-based tail is added. |
+| `:keep` | Compatibility mode: retain terminal BLQ values as ordinary working concentrations (zero under the default replacement) and extrapolate from the last observation. |
 
-The primary policy is `:ignore`. The `:keep` mode is retained only for
-compatibility and is not the main M13A workflow. Without a terminal BLQ run,
-all three modes are equivalent. This choice affects extrapolation only; it does
-not change `AUClast`, `AUCall`, or the observed-extrema rules.
-
-The current 0.10 `:extr` behavior is closest to compatibility mode `:keep`:
-it retains terminal BLQ zeros and starts the beyond-last-observation segment
-from the last observed zero. The primary `:ignore` mode and the `:zero` mode
-are documented target extensions; no dedicated public keyword currently
-exposes these choices.
+The default and primary policy is `blqextr = :ignore`. The `:keep` mode is
+retained for compatibility with earlier `:extr` results and is not the main
+M13A workflow. Without a terminal BLQ run, all three modes are equivalent.
+This choice affects partial AUC only; it does not change `AUClast`, `AUCall`,
+`AUCinf`, `Ctau`, or observed-extrema rules. `prtext = :pred` always follows
+`:ignore` semantics independently of `blqextr`.
 
 - An interval containing only trailing BLQ observations within the observed
   range has zero area.
@@ -235,6 +233,11 @@ the `BLQ -> 0` policy and linear trapezoidal integration give:
 - partial AUC: `AUC_0_5 = 23`, `AUC_0_6 = AUC_0_7 = 24`,
   `AUC_4_6 = 4`, and `AUC_5_7 = 1`.
 
+For `AUC_0_8`, the regression gives `Cpred(8) = 0.25` and the extrapolation
+modes give: `:last = 24`, `:nan = NaN`, `:extr` with `:ignore = 26.375`,
+`:zero = 24`, `:keep = 24.125`, and `:pred = 23 + 1.75/log(2) ≈
+25.524716321555686`.
+
 If the internal BLQ at `t = 2` is changed to `missing`, that row is removed
 rather than replaced by zero. Linear trapezoidal integration then gives
 `AUClast = 32` and `AUCall = 33`. This demonstrates why BLQ and missing values
@@ -268,16 +271,10 @@ standard for urinary excretion:
 The plasma default, all five negative-concentration modes for PK and UPK,
 strict `< LLOQ` boundary, separate `AUClast`/`AUCall` handling, all-BLQ
 behavior, UPK rules above, input validation, and analytical examples are
-implemented and covered by the package test set.
-
-One partial-AUC limitation remains: with `prtext = :extr`, extrapolation beyond
-an observed trailing BLQ sample currently starts that segment from the observed
-zero rather than constructing the entire exponential tail from `Clast`. Thus
-the current behavior is closest to compatibility mode `:keep`; the primary
-`:ignore` mode and alternative `:zero` mode are not implemented. Use
-`prtext = :err` or `:last`, or restrict the requested endpoint to the observed
-range, when this distinction matters. This case is not claimed to follow the
-primary extrapolation rule above.
+implemented and covered by the package test set. Partial AUC supports all five
+`prtext` modes and all three `blqextr` modes, including shifted time origins,
+Unitful values, custom BLQ replacement, and profiles without terminal
+regression. `result.options` records `partials`, `prtext`, and `blqextr`.
 
 ## References
 

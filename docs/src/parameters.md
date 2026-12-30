@@ -2,7 +2,7 @@
 
 !!! info "Missing and BLQ values"
     The [missing and BLQ policy](@ref blq_policy) defines how these values affect
-    the parameters below and documents the remaining partial-AUC limitation.
+    the parameters below and documents partial-AUC extrapolation policies.
 
 ## Basic parameters
 
@@ -372,18 +372,21 @@ trailing-BLQ windows, and the boundaries used for extrapolation. Points outside
 the measured profile are handled according to `prtext`:
 
 - `:err` — an error is raised if the requested end time exceeds the last observation;
+- `:nan` — the affected partial AUC is `NaN`;
 - `:last` — integration stops at the last observation;
 - `:extr` — the terminal-phase regression extrapolates beyond the last observation
-  when `:Kel` is available.
+  according to `blqextr`;
+- `:pred` — the terminal exponential model is integrated analytically from
+  `Clast_pred` at `Tlast`, independently of `blqextr`.
 
-The [extrapolation policy](@ref blq_policy) also defines `:nan` for returning
-`NaN` beyond the observed range and `:pred` for analytic integration from
-`Clast_pred` at `Tlast`. These modes are target extensions and are not
-currently accepted by `nca!`; the supported modes are `:err`, `:last`, and
-`:extr`. For terminal BLQ runs, the primary target policy is `:ignore`;
-`:zero` is an alternative and `:keep` is a compatibility mode. Current `:extr`
-behavior is closest to `:keep`; the other terminal-BLQ modes are not yet
-available as public options.
+For `prtext = :extr`, `blqextr = :ignore` (default) excludes the tail after
+`Tlast`, `:zero` sets concentration to zero from the first terminal BLQ, and
+`:keep` preserves the earlier behavior of extrapolating from the last working
+observation. `:extr` and `:pred` return `NaN` without terminal regression;
+`:zero` with a terminal BLQ run does not require `Kel`. See the
+[extrapolation policy](@ref blq_policy) for boundary rules and analytical
+examples. The selected `partials`, `prtext`, and `blqextr` are recorded in
+`result.options`.
 
 ## Urinary excretion (UPK) parameters
 

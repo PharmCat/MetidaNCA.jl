@@ -20,7 +20,7 @@ function checkncasettings(adm, calcm, intpm, prtext)
     if !isnothing(intpm) && intpm != :calcm && !(intpm in NCA_CALC_METHODS)
         throw(ArgumentError("Unsupported interpolation method: $intpm"))
     end
-    if !isnothing(prtext) && !(prtext in (:err, :last, :extr))
+    if !isnothing(prtext) && !(prtext in (:err, :nan, :last, :extr, :pred))
         throw(ArgumentError("Unsupported partial extrapolation method: $prtext"))
     end
     return nothing
@@ -588,7 +588,7 @@ to imported data set.
 * `warn` - show warnings (`true` by default).
 
 Other `kwargs` are passed to [`nca!`](@ref) (e.g. `adm`, `calcm`, `intpm`,
-`partials`, `limitrule`, `negative`, `modify!`).
+`partials`, `prtext`, `blqextr`, `limitrule`, `negative`, `modify!`).
 
 See also: [`ElimRange`](@ref), [`DoseTime`](@ref), [`LimitRule`](@ref).
 """
@@ -650,7 +650,7 @@ function nca!(data::DataSet{Subj}, obs::Symbol = Symbol();
 end
 
 """
-    nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS; limitrule = LimitRule(; replace_blq = true, lloq = 0, btmax = 0, atmax = 0, drop_missing = true), negative = :error, adm = :ev, calcm = :lint, usedose::Int = 0, intpm = :calcm, partials = nothing, prtext = :err, verbose = 0, warn = true, io::IO = stdout, modify! = identity) where T where OBS
+    nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS; limitrule = LimitRule(; replace_blq = true, lloq = 0, btmax = 0, atmax = 0, drop_missing = true), negative = :error, adm = :ev, calcm = :lint, usedose::Int = 0, intpm = :calcm, partials = nothing, prtext = :err, blqextr = :ignore, verbose = 0, warn = true, io::IO = stdout, modify! = identity) where T where OBS
 
 Non-compartmental (NCA) analysis of a single PK subject.
 
@@ -696,9 +696,21 @@ Non-compartmental (NCA) analysis of a single PK subject.
 * `prtext` - extrapolation rule for partial AUC when interval end is after the
   last observation time:
     - `:err` (default) - throw an error;
+    - `:nan` - return `NaN` for the affected partial AUC;
     - `:last` - no extrapolation, partial AUC up to the last observation;
-    - `:extr` - extrapolate with the elimination slope if `Kel` is calculated,
-      otherwise the partial AUC is `NaN`;
+    - `:extr` - extrapolate with the elimination slope according to `blqextr`;
+    - `:pred` - analytically integrate the terminal exponential model from
+      `Clast_pred`, using the `:ignore` terminal-BLQ semantics;
+  `:extr` and `:pred` return `NaN` if `Kel` is not calculated, except for
+  `blqextr = :zero` with a terminal BLQ run, which does not require `Kel`;
+* `blqextr` - terminal-BLQ handling for `prtext = :extr`:
+    - `:ignore` (default) - ignore the tail after `Tlast` and extrapolate from
+      the actual `Clast`;
+    - `:zero` - use zero concentration from the first terminal BLQ observation;
+    - `:keep` - compatibility mode: retain terminal BLQ working concentrations
+      and extrapolate from the last observation;
+  without a terminal BLQ run all modes are equivalent; `blqextr` does not affect
+  `:pred`, `AUClast`, `AUCall`, `AUCinf`, or `Ctau`;
 * `verbose` - print details to `io`: 1 - partial areas table; 2 - 1 and results;
 * `warn` - show warnings (`true` by default); `false` also suppresses the
   `negative = :warn` warning;
@@ -791,6 +803,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
     intpm = :calcm,  
     partials = nothing, 
     prtext = :err, 
+    blqextr = :ignore,
     verbose = 0, 
     warn = true, 
     io::IO = stdout, 
@@ -799,6 +812,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
 
     checkncakwargs(kwargs)
     checkncasettings(adm, calcm, intpm, prtext)
+    blqextr in (:ignore, :zero, :keep) || throw(ArgumentError("Unsupported terminal BLQ extrapolation policy: $blqextr"))
 
     O = eltype(getobs(data, obs))
 
@@ -813,7 +827,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
 
     if intpm == :calcm intpm = calcm end
 
-    options =  Dict(:obsname => obs, :type => :bps, :adm => adm, :calcm => calcm, :intpm => intpm, :limitrule => limitrule, :negative => negative, :verbose => verbose, :warn => warn, :modify! => modify!)
+    options =  Dict(:obsname => obs, :type => :bps, :adm => adm, :calcm => calcm, :intpm => intpm, :partials => partials, :prtext => prtext, :blqextr => blqextr, :limitrule => limitrule, :negative => negative, :verbose => verbose, :warn => warn, :modify! => modify!)
 
     if usedose == 0
         usedose = length(data.dosetime)
@@ -1131,63 +1145,89 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
     #partials
     if !isnothing(partials)
         ptmax = result[:Tmax] - used_dosetime_time
-        for prt in partials
-            stimeobs = prt[1]
-            etimeobs = prt[2]
-            if stimeobs <  used_dosetime_time error("Start time can't be less than dose time!") end
-            if etimeobs <  used_dosetime_time error("End time can't be less than dose time!") end
-            if etimeobs <= stimeobs error("End time can't be less or equal start time!") end
-            suffix = "_"*string(stimeobs)*"_"*string(etimeobs)
-            stime = stimeobs - used_dosetime_time
-            etime = etimeobs - used_dosetime_time
-            if etime > last(time_cp) && prtext == :err error("End time can't be greater than last time point ($(last(time_cp)+used_dosetime_time))! Use keyword `prtext=:last` or `prtext=:extr`...") end
-            if stime > last(time_cp) error("Start time can't be greater than last time point ($(last(time_cp)+used_dosetime_time))!") end
-            #first point
+        terminalblq = !isempty(einds) && last(einds) == length(obs_cp)
+        firstblqn = 0
+        if terminalblq
+            blqn = length(einds)
+            while blqn > 1 && einds[blqn - 1] == einds[blqn] - 1
+                blqn -= 1
+            end
+            firstblqn = einds[blqn]
+        end
+        function observedpart(stime, etime)
+            etime <= stime && return zeroauc
             firstp = findfirst(x -> x >= stime, time_cp)
-            #last point
             lastp  = findlast(x -> x <= etime, time_cp)
             firstpart = zeroauc
             lastpart  = zeroauc
             if stime < time_cp[firstp]
-                firstpartc = interpolate(time_cp[firstp - 1], time_cp[firstp], stime, obs_cp[firstp - 1], obs_cp[firstp], intpm,  stime > ptmax)
+                firstpartc = interpolate(time_cp[firstp - 1], time_cp[firstp], stime, obs_cp[firstp - 1], obs_cp[firstp], intpm, stime > ptmax)
                 firstpart += aucpart(stime, time_cp[firstp], firstpartc, obs_cp[firstp], calcm, stime > ptmax)
-                #println("firstpartc = $firstpartc , firstpart = $firstpart")
             end
-            if etime == time_cp[lastp]
-                lastpartc = zero(O)
-            elseif etime > time_cp[lastp] && etime < last(time_cp) # if last time > etime -> interpolation
-                lastpartc  = interpolate(time_cp[lastp], time_cp[lastp + 1], etime, obs_cp[lastp], obs_cp[lastp + 1], intpm,  time_cp[lastp] > ptmax)
-                lastpart +=  aucpart(time_cp[lastp], etime, obs_cp[lastp], lastpartc, calcm, time_cp[lastp] > ptmax)
-                #println("lastpartc = $lastpartc , lastpart = $lastpart")
-            elseif etime > time_cp[lastp] && prtext == :last
-                lastpartc = zero(O)
-            elseif etime > time_cp[lastp] && prtext == :extr && haskel
-                lastpartc = exp(result[:LZint] + result[:LZ] * etimeobs)
-                lastpart += aucpart(time_cp[lastp], etime, obs_cp[end], lastpartc, calcm, time_cp[lastp] > ptmax)
-            else
-                lastpartc = NaN
-                lastpart += lastpartc
+            if etime > time_cp[lastp]
+                lastpartc = interpolate(time_cp[lastp], time_cp[lastp + 1], etime, obs_cp[lastp], obs_cp[lastp + 1], intpm, time_cp[lastp] > ptmax)
+                lastpart += aucpart(time_cp[lastp], etime, obs_cp[lastp], lastpartc, calcm, time_cp[lastp] > ptmax)
             end
-
-
-            aucpartial = zero(T) * zero(O)
+            aucpartial = zeroauc
             if firstp != lastp
-                aucpartn = lastp - firstp
-                for i = 1:aucpartn
-                    aucpartial += aucpart(time_cp[firstp + i - 1], time_cp[firstp + i], obs_cp[firstp + i - 1], obs_cp[firstp + i], calcm, time_cp[firstp + i - 1] >= ptmax)
-                    #println("first = $(firstp + i - 1) , scns = $(firstp + i) , aucpartial = $aucpartial")
+                for i = firstp:lastp - 1
+                    aucpartial += aucpart(time_cp[i], time_cp[i + 1], obs_cp[i], obs_cp[i + 1], calcm, time_cp[i] >= ptmax)
                 end
             end
-            aucpartial += firstpart + lastpart
+            aucpartial + firstpart + lastpart
+        end
+        predictconc(time) = exp(result[:LZint] + result[:LZ] / oneunit(T) * (time + used_dosetime_time)) * oneunit(O)
+        for prt in partials
+            stimeobs = prt[1]
+            etimeobs = prt[2]
+            if stimeobs < used_dosetime_time error("Start time can't be less than dose time!") end
+            if etimeobs < used_dosetime_time error("End time can't be less than dose time!") end
+            if etimeobs <= stimeobs error("End time can't be less or equal start time!") end
+            suffix = "_"*string(stimeobs)*"_"*string(etimeobs)
+            stime = stimeobs - used_dosetime_time
+            etime = etimeobs - used_dosetime_time
+            if etime > last(time_cp) && prtext == :err error("End time can't be greater than last time point ($(last(time_cp)+used_dosetime_time))! Use keyword `prtext=:nan`, `prtext=:last`, `prtext=:extr` or `prtext=:pred`...") end
+            if stime > last(time_cp) error("Start time can't be greater than last time point ($(last(time_cp)+used_dosetime_time))!") end
+            if etime <= last(time_cp)
+                aucpartial = observedpart(stime, etime)
+            elseif prtext == :nan || isnothing(prtext)
+                aucpartial = NaN * zeroauc
+            elseif prtext == :last
+                aucpartial = observedpart(stime, last(time_cp))
+            elseif prtext == :extr && blqextr == :zero && terminalblq
+                aucpartial = observedpart(stime, last(time_cp))
+            else
+                if prtext == :pred || (prtext == :extr && blqextr == :ignore && terminalblq)
+                    tailn = tlastn
+                else
+                    tailn = length(time_cp)
+                end
+                if tailn > 0
+                    tailstart = time_cp[tailn]
+                    aucpartial = observedpart(stime, tailstart)
+                    if haskel
+                        tstart = max(stime, tailstart)
+                        if prtext == :extr && tstart == tailstart
+                            cstart = obs_cp[tailn]
+                        else
+                            cstart = predictconc(tstart)
+                        end
+                        if prtext == :pred
+                            aucpartial += cstart / result[:Kel] * (-expm1(-result[:Kel] * (etime - tstart)))
+                        else
+                            cend = predictconc(etime)
+                            aucpartial += aucpart(tstart, etime, cstart, cend, calcm, tstart > ptmax)
+                        end
+                    else
+                        aucpartial = NaN * zeroauc
+                    end
+                else
+                    aucpartial = NaN * zeroauc
+                end
+            end
             result[Symbol("AUC"*suffix)] = aucpartial
             if verbose > 2
-                println(io, "    Partial $(prt[1]) - $(prt[2]); from point $firstp to $lastp")
-                if stime < time_cp[firstp]
-                    println(io, "      Interpolation values: first = $firstpartc, last = $lastpartc")
-                end
-                if etime > time_cp[lastp]
-                    println(io, "      Interpolation parts: first = $firstpart, last = $lastpart")
-                end
+                println(io, "    Partial $(prt[1]) - $(prt[2]): $aucpartial")
             end
         end
     end 

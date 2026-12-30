@@ -1507,6 +1507,174 @@ end
     end
 end
 
+@testset "  Partial AUC extrapolation policies                       " begin
+    time = collect(0.0:7.0)
+    conc = [NaN, 10.0, NaN, 8.0, 4.0, 2.0, NaN, NaN]
+    rule = MetidaNCA.LimitRule(lloq = 1.0, btmax = 0.0, atmax = 0.0,
+        replace_blq = true, drop_missing = true)
+    subject = MetidaNCA.pkimport(time, conc; warn = false)
+
+    @testset "Analytical terminal BLQ windows" begin
+        windows = [(0, 8)]
+        nan_result = MetidaNCA.nca!(subject; limitrule = rule, partials = windows,
+            prtext = :nan, warn = false)
+        @test isnan(nan_result[:AUC_0_8])
+        @test nan_result.options[:partials] == windows
+        @test nan_result.options[:prtext] == :nan
+        @test nan_result.options[:blqextr] == :ignore
+
+        last_result = MetidaNCA.nca!(subject; limitrule = rule, partials = windows,
+            prtext = :last, blqextr = :zero, warn = false)
+        @test last_result[:AUC_0_8] == 24.0
+
+        ignore_result = MetidaNCA.nca!(subject; limitrule = rule, partials = windows,
+            prtext = :extr, blqextr = :ignore, warn = false)
+        @test ignore_result[:Clast_pred] ≈ 2.0
+        @test exp(ignore_result[:LZint] + ignore_result[:LZ] * 8) ≈ 0.25
+        @test ignore_result[:AUC_0_8] ≈ 26.375
+
+        zero_result = MetidaNCA.nca!(subject; limitrule = rule, partials = windows,
+            prtext = :extr, blqextr = :zero, warn = false)
+        @test zero_result[:AUC_0_8] == 24.0
+
+        keep_result = MetidaNCA.nca!(subject; limitrule = rule, partials = windows,
+            prtext = :extr, blqextr = :keep, warn = false)
+        @test keep_result[:AUC_0_8] ≈ 24.125
+
+        pred_expected = 23 + 1.75 / log(2)
+        for blqextr in (:ignore, :zero, :keep)
+            pred_result = MetidaNCA.nca!(subject; limitrule = rule, partials = windows,
+                prtext = :pred, blqextr = blqextr, warn = false)
+            @test pred_result[:AUC_0_8] ≈ pred_expected
+        end
+    end
+
+    @testset "Window start inside the terminal tail" begin
+        windows = [(5.5, 8)]
+        zero_result = MetidaNCA.nca!(subject; limitrule = rule, partials = windows,
+            prtext = :extr, blqextr = :zero, warn = false)
+        @test zero_result[Symbol("AUC_5.5_8")] == 0.25
+
+        keep_result = MetidaNCA.nca!(subject; limitrule = rule, partials = windows,
+            prtext = :extr, blqextr = :keep, warn = false)
+        @test keep_result[Symbol("AUC_5.5_8")] ≈ 0.375
+
+        cstart = 2 * exp(-log(2) * 0.5)
+        cend = 0.25
+        ignore_result = MetidaNCA.nca!(subject; limitrule = rule, partials = windows,
+            prtext = :extr, blqextr = :ignore, warn = false)
+        @test ignore_result[Symbol("AUC_5.5_8")] ≈ 2.5 * (cstart + cend) / 2
+
+        pred_result = MetidaNCA.nca!(subject; limitrule = rule, partials = windows,
+            prtext = :pred, warn = false)
+        @test pred_result[Symbol("AUC_5.5_8")] ≈ (cstart - cend) / log(2)
+    end
+
+    @testset "Independent windows and observed intervals" begin
+        result = MetidaNCA.nca!(subject; limitrule = rule,
+            partials = [(0, 5), (0, 8), (4, 5)], prtext = :nan, blqextr = :zero, warn = false)
+        @test result[:AUC_0_5] == 23.0
+        @test isnan(result[:AUC_0_8])
+        @test result[:AUC_4_5] == 3.0
+        for prtext in (:last, :extr, :pred), blqextr in (:ignore, :zero, :keep)
+            observed = MetidaNCA.nca!(subject; limitrule = rule,
+                partials = [(0, 5), (4, 5)], prtext = prtext, blqextr = blqextr, warn = false)
+            @test observed[:AUC_0_5] == 23.0
+            @test observed[:AUC_4_5] == 3.0
+        end
+    end
+
+    @testset "No terminal BLQ run" begin
+        no_blq_subject = MetidaNCA.pkimport(time[1:6], conc[1:6]; warn = false)
+        for blqextr in (:ignore, :zero, :keep)
+            result = MetidaNCA.nca!(no_blq_subject; limitrule = rule,
+                partials = [(0, 6)], prtext = :extr, blqextr = blqextr, warn = false)
+            @test result[:AUC_0_6] ≈ 24.5
+        end
+        pred_result = MetidaNCA.nca!(no_blq_subject; limitrule = rule,
+            partials = [(0, 6)], prtext = :pred, warn = false)
+        @test pred_result[:AUC_0_6] ≈ 23 + 1 / log(2)
+    end
+
+    @testset "Missing terminal regression" begin
+        short_subject = MetidaNCA.pkimport([0.0, 1.0, 2.0], [1.0, NaN, NaN]; warn = false)
+        for (prtext, blqextr) in ((:extr, :ignore), (:extr, :keep), (:pred, :ignore))
+            result = MetidaNCA.nca!(short_subject; limitrule = rule,
+                partials = [(0, 3)], prtext = prtext, blqextr = blqextr, warn = false)
+            @test isnan(result[:AUC_0_3])
+        end
+        zero_result = MetidaNCA.nca!(short_subject; limitrule = rule,
+            partials = [(0, 3)], prtext = :extr, blqextr = :zero, warn = false)
+        @test zero_result[:AUC_0_3] == 0.5
+
+        all_blq = MetidaNCA.pkimport([0.0, 1.0, 2.0], [NaN, NaN, NaN]; warn = false)
+        zero_result = MetidaNCA.nca!(all_blq; limitrule = rule,
+            partials = [(0, 3)], prtext = :extr, blqextr = :zero, warn = false)
+        @test zero_result[:AUC_0_3] == 0.0
+        for (prtext, blqextr) in ((:extr, :ignore), (:extr, :keep), (:pred, :ignore))
+            result = MetidaNCA.nca!(all_blq; limitrule = rule,
+                partials = [(0, 3)], prtext = prtext, blqextr = blqextr, warn = false)
+            @test isnan(result[:AUC_0_3])
+        end
+    end
+
+    @testset "BLQ identity and terminal suffix" begin
+        positive_rule = MetidaNCA.LimitRule(lloq = 1.0, btmax = 0.0, atmax = 3.0,
+            replace_blq = true, drop_missing = true)
+        positive_result = MetidaNCA.nca!(subject; limitrule = positive_rule,
+            partials = [(0, 8)], prtext = :extr, blqextr = :zero, warn = false)
+        @test positive_result[:AUC_0_8] == 28.5
+
+        zero_time = collect(0.0:6.0)
+        zero_conc = [0.0, 8.0, 4.0, 2.0, 0.0, NaN, NaN]
+        zero_subject = MetidaNCA.pkimport(zero_time, zero_conc; warn = false)
+        nan_positive_rule = MetidaNCA.LimitRule(lloq = 0.0, btmax = 0.0, atmax = 3.0,
+            replace_blq = true, drop_missing = true)
+        suffix_result = MetidaNCA.nca!(zero_subject; limitrule = nan_positive_rule,
+            partials = [(4.5, 8)], prtext = :extr, blqextr = :zero, warn = false)
+        @test suffix_result[Symbol("AUC_4.5_8")] == 1.125
+    end
+
+    @testset "Time origin, missing, Unitful and forwarding" begin
+        shifted = MetidaNCA.nca(time .+ 100, conc; limitrule = rule,
+            dosetime = MetidaNCA.DoseTime(time = 100.0), partials = [(100, 108)],
+            prtext = :pred, warn = false)
+        @test shifted[:AUC_100_108] ≈ 23 + 1.75 / log(2)
+
+        missing_conc = Union{Missing, Float64}[conc; missing]
+        missing_result = MetidaNCA.nca([time; 8.0], missing_conc; limitrule = rule,
+            partials = [(0, 8)], prtext = :extr, blqextr = :ignore, warn = false)
+        @test missing_result[:AUC_0_8] ≈ 26.375
+
+        unit_rule = MetidaNCA.LimitRule(lloq = 1.0u"mg/L", btmax = 0.0u"mg/L",
+            atmax = 0.0u"mg/L", replace_blq = true, drop_missing = true)
+        unit_windows = [(0.0u"hr", 8.0u"hr")]
+        unit_key = Symbol("AUC_0.0 hr_8.0 hr")
+        unit_pred = MetidaNCA.nca(time .* u"hr", conc .* u"mg/L"; limitrule = unit_rule,
+            dosetime = MetidaNCA.DoseTime(time = 0.0u"hr"), partials = unit_windows,
+            prtext = :pred, warn = false)
+        @test unit_pred[unit_key] ≈ (23 + 1.75 / log(2)) * u"mg*hr/L"
+        unit_nan = MetidaNCA.nca(time .* u"hr", conc .* u"mg/L"; limitrule = unit_rule,
+            dosetime = MetidaNCA.DoseTime(time = 0.0u"hr"), partials = unit_windows,
+            prtext = :nan, warn = false)
+        @test isnan(unit_nan[unit_key])
+        @test unit(unit_nan[unit_key]) == u"mg*hr/L"
+
+        dataset_result = MetidaNCA.nca!(MetidaNCA.DataSet([subject]); limitrule = rule,
+            partials = [(0, 8)], prtext = :pred, blqextr = :keep, warn = false)
+        @test dataset_result[1][:AUC_0_8] ≈ 23 + 1.75 / log(2)
+        @test dataset_result[1].options[:prtext] == :pred
+        @test dataset_result[1].options[:blqextr] == :keep
+    end
+
+    @testset "Validation" begin
+        @test_throws ArgumentError MetidaNCA.nca!(subject; prtext = :invalid, warn = false)
+        @test_throws ArgumentError MetidaNCA.nca!(subject; blqextr = :invalid, warn = false)
+        @test_throws ErrorException MetidaNCA.nca!(subject; limitrule = rule,
+            partials = [(9, 10)], prtext = :nan, warn = false)
+    end
+end
+
 @testset "  set-get*! tests                                          " begin
     ds = MetidaNCA.pkimport(pkdata2, :Time, :Concentration, [:Subject, :Formulation])
     sort!(ds, :Subject)
