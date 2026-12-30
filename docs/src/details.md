@@ -32,37 +32,61 @@ ds = pkimport(data, :Time, :Concentration, :Subject; blq = "BLQ")
 
 With `warn = true` a string column gives the warning `Some concentration values maybe not a number, try to fix.` and one warning `Value ... parsed as missing` for each string that becomes `missing`; an integer column gives `Concentration values transformed to float.`
 
-[`upkimport`](@ref) applies the same conversion policy to urine concentrations. Its `blq` default is `NaN`; volume columns are not BLQ-processed. BLQ intervals remain in the imported subject as `NaN` and are filtered consistently during NCA.
+[`upkimport`](@ref) applies the same conversion policy to urine concentrations. Its `blq` default is `NaN`; volume columns are not BLQ-processed. BLQ intervals remain in the imported subject as `NaN`; during NCA their concentrations are replaced by zero by default and their volumes are retained. Missing concentrations or volumes remove the whole collection interval.
 
 ### Time values
 
-Time values must be numbers and must be unique within a subject. `pkimport` raises an error for a subject with repeated time values and names the subject and the repeated values. Time values are sorted, observations follow their time values. The source table is not changed.
+Time values must be finite numbers and must be unique within a subject. `pkimport` raises an error for a subject with repeated time values and names the subject and the repeated values. Time values are sorted, observations follow their time values. The source table is not changed.
 
-### BLQ and missing values in the analysis
+### [BLQ and missing values in the analysis](@id current_blq_analysis)
 
-Without a limit rule [`nca!`](@ref) treats BLQ (`NaN`) and `missing` values in the same way:
+The [missing and BLQ policy](@ref blq_policy) defines the current 0.10 behavior.
+For plasma PK, [`nca!`](@ref) uses a zero-replacement [`LimitRule`](@ref) by
+default:
 
-* values before the first measurable observation are skipped;
-* values between measurable observations are interpolated (`intpm` keyword);
-* values after the last measurable observation are dropped.
+* `missing` observations and their times are removed from the working list;
+* NaN/BLQ values are replaced by zero and remain retained observations;
+* numeric values strictly below `lloq` are BLQ, while a value equal to `lloq`
+  is quantifiable;
+* BLQ values are excluded from terminal elimination and cannot define `Tlast`;
+* `AUClast` stops at the last positive quantifiable observation, while `AUCall`
+  includes trailing BLQ samples as zeros.
 
-The BLQ label therefore changes the result only through a [`LimitRule`](@ref), see the next section. Note that the import functions (`pkimport`, `upkimport`, `pdimport`) do not accept a `limitrule` keyword — the limit rule is applied later, during [`nca!`](@ref) or via [`applylimitrule!`](@ref).
+The import functions (`pkimport`, `upkimport`, `pdimport`) do not accept a
+`limitrule` keyword. Pass the rule to [`nca!`](@ref) or apply it explicitly with
+[`applylimitrule!`](@ref).
 
 ## Using LimitRule
 
+The effective plasma-PK default is equivalent to the following rule with an
+LLOQ of zero:
+
 ```julia
-ll = LimitRule(; lloq = 0.1, btmax = 0.0, atmax = NaN,
+m13a_zero_rule = LimitRule(; lloq = 0.0, btmax = 0.0, atmax = 0.0,
     replace_blq = true, drop_missing = true)
 ```
 
-If `replace_blq = true`, NaN values and numeric values at or below `lloq` are replaced by `btmax` before and at Tmax and by `atmax` after Tmax. If `drop_missing = true`, observations whose value is `missing` are deleted together with their time points after the replacement step. NaN values that remain NaN are handled by the NCA filtering and interpolation rules.
+Set the study-specific LLOQ explicitly when numeric values below a positive
+limit must also be treated as BLQ:
 
 ```julia
-# BLQ before Tmax -> 0, BLQ after Tmax -> NaN
+m13a_zero_rule = LimitRule(; lloq = 0.1, btmax = 0.0, atmax = 0.0,
+    replace_blq = true, drop_missing = true)
+```
+
+If `replace_blq = true`, NaN values and numeric values strictly below `lloq`
+are replaced by `btmax` before and at Tmax and by `atmax` after Tmax. Missing
+observations are removed from the NCA working list together with their time
+points. In the standalone mutating rule, this removal is controlled by
+`drop_missing`. If replacement leaves NaN values in the working list, those BLQ
+observations are removed rather than interpolated as missing samples.
+
+```julia
+# Research example, not M13A: BLQ before Tmax -> 0, after Tmax -> NaN
 ll = LimitRule(; lloq = 0.1, btmax = 0.0, atmax = NaN, replace_blq = true)
 ```
 
-For a `PKSubject` with multiple observation channels, BLQ replacement is applied only to the channel selected by `obs` (for example, `applylimitrule!(subject, rule, :C1)`); replacement without a selected channel raises `ArgumentError`. With `drop_missing = true`, a row is removed only when every channel is missing at that row, evaluated after replacement. NaN (BLQ) values are never deleted by this rule. Applying the rule mutates the subject; use [`applylimitrule!`](@ref) directly or pass `limitrule` to [`nca!`](@ref).
+For a `PKSubject` with multiple observation channels, BLQ replacement is applied only to the channel selected by `obs` (for example, `applylimitrule!(subject, rule, :C1)`); replacement without a selected channel raises `ArgumentError`. With `drop_missing = true`, a row is removed only when every channel is missing at that row, evaluated after replacement. NaN (BLQ) values are never deleted by the standalone replacement step. Applying the rule mutates the subject; passing `limitrule` to [`nca!`](@ref) does not mutate the source subject.
 
 See also: [`applylimitrule!`](@ref).
 
@@ -96,22 +120,22 @@ See also: [`setdosetime!`](@ref).
 
 ### Step 1
 
-Filter all values before dose time, `missing` values? negative values and values after last measurable concentration.
-If TAU set, calculate start and end timepoints for AUCtau.
+Filter values outside the selected dose interval and remove missing observations. Apply the `negative` policy before BLQ replacement: by default a negative PK concentration raises `ArgumentError`; `:keep`, `:zero`, `:drop`, and `:warn` provide the alternatives described in the [missing and BLQ policy](@ref blq_policy). Infinite concentrations and non-finite times raise `ArgumentError` under every mode.
+If TAU is set, calculate the observation window for AUCtau; a non-overlapping tau interval raises `ArgumentError`.
 
 !!! note
     By default last `DoseTime` used to get dose time. For using another dose time - set `usedose` keyword as number of this dose.
 
 ### Step 2
 
-Cmax, Tmax calculation. Apply `limitrule` and drop all non-numeric values (NaN).
+Apply the BLQ rule, then calculate Cmax, Tmax and, with tau, Ctaumin from actual retained observations. Missing samples are absent; default BLQ values contribute zero.
 
 !!! note
     If more than one maximum - only first observation used for define Tmax.
 
 ### Step 3
 
-Exclude interpolated points from calculation (add to `excltime`). Elimination parameters calculation. Find last concentration > 0 and time for last concentration > 0.
+Exclude BLQ and explicitly excluded times from elimination. Calculate elimination parameters and find the last positive quantifiable concentration and its time.
 
 !!! note
     If `kelstart` or `kelend` in `excltime` then `kelauto` set to `true`.
@@ -141,10 +165,8 @@ Calculate dose concentration (Cdose).
 
 ### Step 6
 
-Calculate areas.
-
-!!! note
-    If AUClast is 0, than AUClast, AUMClast and AUCall set as `NaN`, so other dependent parameters is `NaN` too.   
+Calculate areas. `AUClast` and `AUMClast` end at the last positive quantifiable observation; `AUCall` includes all retained observations, including trailing BLQ zeros.
+If no positive quantifiable observation exists, last-observation, elimination and infinity parameters are not calculated; observed areas over an all-BLQ profile are zero.
 
 ### Step 7
 

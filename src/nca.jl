@@ -2,6 +2,7 @@
 # Makoid C, Vuchetich J, Banakar V. 1996-1999. Basic Pharmacokinetics.
 
 const NCA_CALC_METHODS = (:lint, :logt, :luld, :luldt)
+const NCA_NEGATIVE_MODES = (:keep, :zero, :drop, :error, :warn)
 
 function checkncakwargs(kwargs)
     isempty(kwargs) || throw(ArgumentError("Unsupported NCA keyword arguments: $(join(sort!(collect(keys(kwargs))), ", "))"))
@@ -49,9 +50,39 @@ function checkpkinput(time, obs)
         value isa Number || throw(ArgumentError("PK concentration must be numeric or missing at observation $i"))
         isnan(value) && continue
         isfinite(value) || throw(ArgumentError("PK concentration must be finite or NaN (BLQ) at observation $i"))
-        value >= zero(value) || throw(ArgumentError("PK concentration must be non-negative at observation $i"))
     end
     return nothing
+end
+
+function applynegativepolicy(time, obs, negative; warn = true)
+    negative in NCA_NEGATIVE_MODES || throw(ArgumentError("Unsupported negative concentration policy: $negative"))
+    neginds = Int[]
+    for i in eachindex(time, obs)
+        value = obs[i]
+        if !ismissing(value) && !isnan(value) && value < zero(value)
+            push!(neginds, i)
+        end
+    end
+    if negative == :error && !isempty(neginds)
+        i = first(neginds)
+        throw(ArgumentError("Negative concentration at observation $i (time = $(time[i])): $(obs[i])"))
+    elseif negative == :warn && warn && !isempty(neginds)
+        @warn "Negative concentrations preserved in NCA working data" count = length(neginds) times = time[neginds]
+    end
+    obs_cp = copy(obs)
+    keep = trues(length(obs_cp))
+    if negative == :zero
+        for i in neginds
+            obs_cp[i] = zero(obs_cp[i])
+        end
+    elseif negative == :drop
+        keep[neginds] .= false
+    end
+    return obs_cp, keep
+end
+
+function isncablq(value, lloq)
+    !ismissing(value) && (isnan(value) || (value >= zero(value) && value < lloq))
 end
 
 function firstobs(time::Vector{T}, obs::Vector, dosetime) where T <: Number
@@ -430,9 +461,8 @@ function step_3_elim!(result, adm, einds, tmaxn, time_cp::AbstractVector{T}, obs
             filter!(x-> obs_cp[x] > zero(O), timep)
 
             if length(timep) > 2
-                logconc = log.(r_obs_cp)
                 xview = view(r_time_cp, timep)
-                yview = view(logconc, timep)
+                yview = log.(view(r_obs_cp, timep))
                 XYT = promote_type(eltype(xview), eltype(yview))
                 xref = last(xview)
                 yref = last(yview)
@@ -558,7 +588,7 @@ to imported data set.
 * `warn` - show warnings (`true` by default).
 
 Other `kwargs` are passed to [`nca!`](@ref) (e.g. `adm`, `calcm`, `intpm`,
-`partials`, `limitrule`, `modify!`).
+`partials`, `limitrule`, `negative`, `modify!`).
 
 See also: [`ElimRange`](@ref), [`DoseTime`](@ref), [`LimitRule`](@ref).
 """
@@ -571,7 +601,7 @@ function nca(args...; blq = NaN, type::Symbol = :bps, bl = 0, th = 0, elimrange 
     elseif type == :pd
         pki    = pdimport(args...; blq = blq, th = th, bl = bl, dosetime = dosetime, warn = warn)
     end
-    nca!(pki; kwargs...)
+    nca!(pki; warn = warn, kwargs...)
 end
 
 """
@@ -620,7 +650,7 @@ function nca!(data::DataSet{Subj}, obs::Symbol = Symbol();
 end
 
 """
-    nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS; limitrule = LimitRule(; replace_blq = true, lloq = 0, btmax = 0, atmax = 0, drop_missing = true), adm = :ev, calcm = :lint, usedose::Int = 0, intpm = :calcm, partials = nothing, prtext = :err, verbose = 0, warn = true, io::IO = stdout, modify! = identity) where T where OBS
+    nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS; limitrule = LimitRule(; replace_blq = true, lloq = 0, btmax = 0, atmax = 0, drop_missing = true), negative = :error, adm = :ev, calcm = :lint, usedose::Int = 0, intpm = :calcm, partials = nothing, prtext = :err, verbose = 0, warn = true, io::IO = stdout, modify! = identity) where T where OBS
 
 Non-compartmental (NCA) analysis of a single PK subject.
 
@@ -636,6 +666,12 @@ Non-compartmental (NCA) analysis of a single PK subject.
   by default BLQ values are replaced with zero and missing observations are
   removed. Numeric values strictly below `lloq` are BLQ; values equal to `lloq`
   are quantifiable;
+* `negative` - negative-concentration handling before BLQ replacement:
+    - `:error` (default) - raise `ArgumentError`;
+    - `:keep` - preserve negative values in the working data;
+    - `:zero` - replace negative values with zero;
+    - `:drop` - remove negative values and their times as missing observations;
+    - `:warn` - preserve negative values and issue one warning per subject;
 * `adm` - route of administration:
     - `:ev` - extravascular (default);
     - `:iv` - intravascular bolus;
@@ -664,7 +700,8 @@ Non-compartmental (NCA) analysis of a single PK subject.
     - `:extr` - extrapolate with the elimination slope if `Kel` is calculated,
       otherwise the partial AUC is `NaN`;
 * `verbose` - print details to `io`: 1 - partial areas table; 2 - 1 and results;
-* `warn` - show warnings (`true` by default);
+* `warn` - show warnings (`true` by default); `false` also suppresses the
+  `negative = :warn` warning;
 * `io` - output stream for verbose output (`stdout` by default);
 * `modify!` - function to modify the output result object; called as
   `modify!(ncaresult)` if defined (`identity` by default).
@@ -749,6 +786,7 @@ With tau, `Vztau` and `Vztau_F` are computed from `AUCtau`.
 """
 function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
     limitrule::LimitRule = LimitRule(;replace_blq = true, lloq = zero(getobstype(data, obs)), btmax = zero(getobstype(data, obs)), atmax = zero(getobstype(data, obs)),  drop_missing = true),
+    negative = :error,
     adm = :ev, calcm = :lint, usedose::Int = 0,
     intpm = :calcm,  
     partials = nothing, 
@@ -775,7 +813,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
 
     if intpm == :calcm intpm = calcm end
 
-    options =  Dict(:obsname => obs, :type => :bps, :adm => adm, :calcm => calcm, :intpm => intpm, :limitrule => limitrule, :verbose => verbose, :warn => warn, :modify! => modify!)
+    options =  Dict(:obsname => obs, :type => :bps, :adm => adm, :calcm => calcm, :intpm => intpm, :limitrule => limitrule, :negative => negative, :verbose => verbose, :warn => warn, :modify! => modify!)
 
     if usedose == 0
         usedose = length(data.dosetime)
@@ -813,13 +851,16 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
 ################################################################################
     # STEP 1 FILTER ALL BEFORE DOSETIME AND AFTER LAST TIME
     checkpkinput(gettime(data), getobs(data, obs))
-    if validobsn(gettime(data), getobs(data, obs)) == 0 # Если нет наблюдений кроме пропущенных возвращаем результат с указанием - 0 наблюдений
+    obs_negative, negativekeep = applynegativepolicy(gettime(data), getobs(data, obs), negative; warn = warn)
+    time_negative = gettime(data)[negativekeep]
+    obs_negative = obs_negative[negativekeep]
+    if validobsn(time_negative, obs_negative, false) == 0 # Если нет наблюдений кроме пропущенных возвращаем результат с указанием - 0 наблюдений
         result[:Obsnum] = 0
         return NCAPKResult(data, options, result)
     end
     # 1.1 
-    # Удаляем missing, Inf,  -Inf , < 0
-    time_cp, obs_cp = step_1_filterpksubj(gettime(data), getobs(data, obs), used_dosetime_time, lasttime, true)
+    # Удаляем missing, Inf,  -Inf
+    time_cp, obs_cp = step_1_filterpksubj(time_negative, obs_negative, used_dosetime_time, lasttime, false)
     
 ################################################################################
     # STEP 2 - CMAX TMAX FOR TAU RANGE Clast Tlast;
@@ -833,7 +874,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
     # 2.2 apply BLQ policy
     einds = Int[] # Индексы BLQ
     for i = 1:length(obs_cp)
-        if isnan(obs_cp[i]) || obs_cp[i] < limitrule.lloq
+        if isncablq(obs_cp[i], limitrule.lloq)
             if limitrule.replace_blq
                 if i <= tmaxn
                     obs_cp[i] = limitrule.btmax
@@ -1277,7 +1318,7 @@ function step_1_filterupksubj(time, obs, vol, dosetime, dropnegative = true)
 end
 
 """
-    nca!(data::UPKSubject, obs::Symbol = NCARESOBS; limitrule = LimitRule(; replace_blq = true, lloq = 0, btmax = 0, atmax = 0, drop_missing = true), usedose::Int = 0, adm = :ev, calcm = :lint, intpm = nothing, verbose = 0, warn = true, io::IO = stdout, modify! = identity)
+    nca!(data::UPKSubject, obs::Symbol = NCARESOBS; limitrule = LimitRule(; replace_blq = true, lloq = 0, btmax = 0, atmax = 0, drop_missing = true), negative = :error, usedose::Int = 0, adm = :ev, calcm = :lint, intpm = nothing, verbose = 0, warn = true, io::IO = stdout, modify! = identity)
 
 Non-compartmental (NCA) analysis of pharmacokinetic urine data.
 
@@ -1291,6 +1332,10 @@ Non-compartmental (NCA) analysis of pharmacokinetic urine data.
 
 * `limitrule` - [`LimitRule`](@ref); by default BLQ concentrations become zero,
   their intervals and volumes are retained, and missing intervals are removed;
+* `negative` - negative-concentration handling before BLQ replacement:
+  `:error` (default), `:keep`, `:zero`, `:drop`, or `:warn`; `:drop` removes the
+  whole collection interval, including its volume, while `:warn` preserves the
+  values and issues one warning per subject;
 * `usedose` - number of the dose used for calculation; `0` (default) selects
   the last dose;
 * `adm` - route of administration (`:ev` - extravascular by default; `:iv` - intravascular bolus);
@@ -1298,7 +1343,8 @@ Non-compartmental (NCA) analysis of pharmacokinetic urine data.
   see [`nca!`](@ref) for `PKSubject` for other methods);
 * `intpm` - interpolation method (`nothing` by default, the same as `calcm`);
 * `verbose` - print details to `io` (`0` by default);
-* `warn` - show warnings (`true` by default);
+* `warn` - show warnings (`true` by default); `false` also suppresses the
+  `negative = :warn` warning;
 * `io` - output stream (`stdout` by default);
 * `modify!` - function to modify the output result object (`identity` by default).
 
@@ -1330,6 +1376,7 @@ Results (excretion rates are calculated at the mid-point of each collection inte
 """
 function nca!(data::UPKSubject{Tuple{S, E}, O, VOL, V}, obs::Symbol = NCARESOBS;
     limitrule::LimitRule = LimitRule(;replace_blq = true, lloq = zero(getobstype(data, obs)), btmax = zero(getobstype(data, obs)), atmax = zero(getobstype(data, obs)),  drop_missing = true),
+    negative = :error,
     usedose::Int = 0,
     adm = :ev,
     calcm = :lint,
@@ -1347,7 +1394,7 @@ function nca!(data::UPKSubject{Tuple{S, E}, O, VOL, V}, obs::Symbol = NCARESOBS;
     result   = Dict{Symbol, ptype}()
     kelrange = deepcopy(data.kelrange)
 
-    options =  Dict(:obsname => obs, :type => :urine, :adm => adm, :calcm => calcm, :intpm => intpm, :limitrule => limitrule, :verbose => verbose, :warn => warn, :modify! => modify!)
+    options =  Dict(:obsname => obs, :type => :urine, :adm => adm, :calcm => calcm, :intpm => intpm, :limitrule => limitrule, :negative => negative, :verbose => verbose, :warn => warn, :modify! => modify!)
 
     if usedose == 0
         usedose = length(data.dosetime)
@@ -1376,7 +1423,12 @@ function nca!(data::UPKSubject{Tuple{S, E}, O, VOL, V}, obs::Symbol = NCARESOBS;
     if isnothing(intpm) intpm = calcm end
     # 1. Filter Subjects
     checkupkvalues(gettime(data), getobs(data, obs), data.vol)
-    time, obsvals, vol = step_1_filterupksubj(gettime(data), getobs(data, obs), data.vol, used_dosetime_time, true)
+    obs_negative, negativekeep = applynegativepolicy(gettime(data), getobs(data, obs), negative; warn = warn)
+    time_negative = gettime(data)[negativekeep]
+    obs_negative = obs_negative[negativekeep]
+    vol_negative = data.vol[negativekeep]
+    isempty(time_negative) && throw(ArgumentError("No valid urine observations after missing-value filtering"))
+    time, obsvals, vol = step_1_filterupksubj(time_negative, obs_negative, vol_negative, used_dosetime_time, false)
     isempty(time) && throw(ArgumentError("No valid urine observations after missing-value filtering"))
     # mean time
     mtime  = map(x-> (x[1]+x[2])/2, time)
@@ -1388,7 +1440,7 @@ function nca!(data::UPKSubject{Tuple{S, E}, O, VOL, V}, obs::Symbol = NCARESOBS;
 
     einds = Int[] # Индексы BLQ
     for i = 1:length(obsvals)
-        if isnan(obsvals[i]) || obsvals[i] < limitrule.lloq
+        if isncablq(obsvals[i], limitrule.lloq)
             if limitrule.replace_blq
                 if i <= tmaxn
                     obsvals[i] = limitrule.btmax

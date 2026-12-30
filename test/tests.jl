@@ -2322,6 +2322,87 @@ end
         @test collision[:AUCall] == 14.0
     end
 
+    @testset "  Negative concentration policy                       " begin
+        time = [0.0, 1.0, 3.0, 4.0]
+        conc = [1.0, -2.0, 4.0, 2.0]
+        dosetime = MetidaNCA.DoseTime(time = 0.0, tau = 4.0)
+        subject = MetidaNCA.pkimport(time, conc; dosetime = dosetime)
+
+        @test_throws ArgumentError MetidaNCA.nca!(subject; warn = false)
+        @test_throws ArgumentError MetidaNCA.nca!(subject; negative = :error, warn = false)
+        @test_throws ArgumentError MetidaNCA.nca!(subject; negative = :invalid, warn = false)
+
+        keep = MetidaNCA.nca!(subject; negative = :keep, warn = false)
+        @test keep[:AUCall] == 4.5
+        @test keep[:Obsnum] == 4
+        @test keep[:Ctaumin] == -2.0
+        @test keep.options[:negative] == :keep
+
+        zeroed = MetidaNCA.nca!(subject; negative = :zero, warn = false)
+        @test zeroed[:AUCall] == 7.5
+        @test zeroed[:Obsnum] == 4
+        @test zeroed[:Ctaumin] == 0.0
+        @test zeroed.options[:negative] == :zero
+        @test 1.0 ∉ zeroed.kelrange.kelexcl
+
+        dropped = MetidaNCA.nca!(subject; negative = :drop, warn = false)
+        @test dropped[:AUCall] == 10.5
+        @test dropped[:Obsnum] == 3
+        @test dropped[:Ctaumin] == 1.0
+        @test dropped.options[:negative] == :drop
+        @test MetidaNCA.getobs(subject) == conc
+        @test MetidaNCA.gettime(subject) == time
+
+        warned = @test_logs (:warn, "Negative concentrations preserved in NCA working data") MetidaNCA.nca!(subject; negative = :warn)
+        @test warned[:AUCall] == keep[:AUCall]
+        @test warned[:Ctaumin] == keep[:Ctaumin]
+        @test warned.options[:negative] == :warn
+        @test_logs MetidaNCA.nca!(subject; negative = :warn, warn = false)
+
+        rule = MetidaNCA.LimitRule(lloq = 3.0, btmax = 0.0, atmax = 0.0)
+        custom = MetidaNCA.nca!(subject; negative = :keep, limitrule = rule, warn = false)
+        @test custom[:AUCall] == 3.0
+        @test custom[:Ctaumin] == -2.0
+        @test 1.0 ∉ custom.kelrange.kelexcl
+
+        dataset_result = MetidaNCA.nca!(MetidaNCA.DataSet([subject]); negative = :drop, warn = false)
+        @test dataset_result[1][:AUCall] == 10.5
+        @test dataset_result[1].options[:negative] == :drop
+        direct_result = MetidaNCA.nca(time, conc; negative = :zero, dosetime = dosetime, warn = false)
+        @test direct_result[:AUCall] == 7.5
+        @test direct_result.options[:negative] == :zero
+        direct_warned = @test_logs (:warn, "Negative concentrations preserved in NCA working data") MetidaNCA.nca(time, conc; negative = :warn, dosetime = dosetime)
+        @test direct_warned[:AUCall] == 4.5
+        @test_logs MetidaNCA.nca(time, conc; negative = :warn, dosetime = dosetime, warn = false)
+
+        terminal = MetidaNCA.nca([0.0, 1.0, 2.0, 3.0, 4.0], [-1.0, 8.0, 4.0, 2.0, 1.0]; negative = :keep, warn = false)
+        @test terminal[:Kel] ≈ log(2)
+        terminal_warned = @test_logs (:warn, "Negative concentrations preserved in NCA working data") MetidaNCA.nca([0.0, 1.0, 2.0, 3.0, 4.0], [-1.0, 8.0, 4.0, 2.0, 1.0]; negative = :warn)
+        @test terminal_warned[:Kel] ≈ log(2)
+
+        all_negative = MetidaNCA.nca([0.0, 1.0, 2.0], [-1.0, -2.0, -3.0]; negative = :keep, warn = false)
+        @test all_negative[:AUCall] == -4.0
+        @test all_negative[:Obsnum] == 3
+        @test !haskey(all_negative.result, :Kel)
+        @test !haskey(all_negative.result, :Clast)
+        all_dropped = MetidaNCA.nca([0.0, 1.0, 2.0], [-1.0, -2.0, -3.0]; negative = :drop, warn = false)
+        @test all_dropped[:Obsnum] == 0
+
+        mixed = MetidaNCA.nca([0.0, 1.0, 2.0, 3.0, 4.0, 5.0],
+            Union{Missing, Float64}[1.0, -2.0, missing, NaN, 4.0, 2.0]; negative = :keep, warn = false)
+        @test mixed[:AUCall] == 2.5
+        @test mixed[:Obsnum] == 5
+
+        unitful_subject = MetidaNCA.pkimport(time .* u"hr", conc .* u"mg/L";
+            dosetime = MetidaNCA.DoseTime(time = 0.0u"hr", tau = 4.0u"hr"))
+        unitful_keep = MetidaNCA.nca!(unitful_subject; negative = :keep, warn = false)
+        @test unitful_keep[:AUCall] ≈ 4.5u"hr*mg/L"
+        @test unitful_keep[:Ctaumin] == -2.0u"mg/L"
+        unitful_zero = MetidaNCA.nca!(unitful_subject; negative = :zero, warn = false)
+        @test unitful_zero[:AUCall] ≈ 7.5u"hr*mg/L"
+        @test unitful_zero[:Ctaumin] == 0.0u"mg/L"
+    end
+
     @testset "  Rlast and the profile with no measurable value      " begin
         st = [0.0, 1.0, 2.0,  6.0, 12.0, 18.0]
         et = [1.0, 2.0, 6.0, 12.0, 18.0, 24.0]

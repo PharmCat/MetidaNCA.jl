@@ -33,6 +33,7 @@ See [Unitful details](@ref unitful_details).
 ```@contents
 Pages = [
         "examples.md",
+        "blq.md",
         "parameters.md",
         "api.md",
       ]

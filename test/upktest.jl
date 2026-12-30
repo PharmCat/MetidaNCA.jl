@@ -131,10 +131,85 @@ end
 end
 
 
+@testset "UPK negative concentration policy                         " begin
+    stime = [0.0, 1.0, 2.0]
+    etime = [1.0, 2.0, 4.0]
+    conc = [10.0, -5.0, 1.0]
+    vol = [100.0, 100.0, 50.0]
+    subject = MetidaNCA.upkimport(stime, etime, conc, vol)
+
+    @test MetidaNCA.getobs(subject) == conc
+    @test_throws ArgumentError MetidaNCA.nca!(subject; warn = false)
+    @test_throws ArgumentError MetidaNCA.nca!(subject; negative = :error, warn = false)
+    @test_throws ArgumentError MetidaNCA.nca!(subject; negative = :invalid, warn = false)
+
+    keep = MetidaNCA.nca!(subject; negative = :keep, warn = false)
+    @test keep[:AR] == 550.0
+    @test keep[:Vol] == 250.0
+    @test keep[:AUCall] == 143.75
+    @test keep.options[:negative] == :keep
+
+    zeroed = MetidaNCA.nca!(subject; negative = :zero, warn = false)
+    @test zeroed[:AR] == 1050.0
+    @test zeroed[:Vol] == 250.0
+    @test zeroed[:AUCall] == 768.75
+    @test zeroed.options[:negative] == :zero
+    @test 1.5 ∉ zeroed.kelrange.kelexcl
+
+    dropped = MetidaNCA.nca!(subject; negative = :drop, warn = false)
+    @test dropped[:AR] == 1050.0
+    @test dropped[:Vol] == 150.0
+    @test dropped[:AUCall] == 1531.25
+    @test dropped.options[:negative] == :drop
+    @test MetidaNCA.getobs(subject) == conc
+    @test subject.vol == vol
+
+    warned = @test_logs (:warn, "Negative concentrations preserved in NCA working data") MetidaNCA.nca!(subject; negative = :warn)
+    @test warned[:AR] == keep[:AR]
+    @test warned[:AUCall] == keep[:AUCall]
+    @test warned.options[:negative] == :warn
+    @test_logs MetidaNCA.nca!(subject; negative = :warn, warn = false)
+
+    dataset_result = MetidaNCA.nca!(MetidaNCA.DataSet([subject]); negative = :drop, warn = false)
+    @test dataset_result[1][:AR] == 1050.0
+    @test dataset_result[1][:Vol] == 150.0
+    direct_result = MetidaNCA.nca(stime, etime, conc, vol; type = :ur, negative = :zero, warn = false)
+    @test direct_result[:AUCall] == 768.75
+    @test direct_result.options[:negative] == :zero
+    @test_logs MetidaNCA.nca(stime, etime, conc, vol; type = :ur, negative = :warn, warn = false)
+
+    rule = MetidaNCA.LimitRule(lloq = 2.0, btmax = 0.0, atmax = 0.0)
+    custom = MetidaNCA.nca!(subject; negative = :keep, limitrule = rule, warn = false)
+    @test custom[:AR] == 500.0
+    @test custom[:Vol] == 250.0
+    @test 1.5 ∉ custom.kelrange.kelexcl
+
+    @test_throws ArgumentError MetidaNCA.nca!(MetidaNCA.upkimport([0.0], [1.0], [-1.0], [100.0]); negative = :drop, warn = false)
+
+    terminal = MetidaNCA.nca!(MetidaNCA.upkimport(collect(0.0:6.0), collect(1.0:7.0),
+        Union{Missing, Float64}[NaN, 8.0, -5.0, missing, 4.0, 2.0, 1.0], fill(100.0, 7));
+        negative = :keep, warn = false)
+    @test terminal[:Kel] ≈ log(2)
+    @test terminal[:Rlast] == 100.0
+
+    unitful_subject = MetidaNCA.upkimport(stime .* u"hr", etime .* u"hr",
+        conc .* u"mg/L", vol .* u"L")
+    unitful_keep = MetidaNCA.nca!(unitful_subject; negative = :keep, warn = false)
+    @test unitful_keep[:AR] ≈ 550.0u"mg"
+    @test unitful_keep[:Vol] == 250.0u"L"
+    @test unitful_keep[:AUCall] ≈ 143.75u"mg"
+    unitful_drop = MetidaNCA.nca!(unitful_subject; negative = :drop, warn = false)
+    @test unitful_drop[:AR] ≈ 1050.0u"mg"
+    @test unitful_drop[:Vol] == 150.0u"L"
+end
+
+
 @testset "UPK interval and value validation                          " begin
     @test_throws ArgumentError MetidaNCA.upkimport([1.0], [1.0], [10.0], [100.0]; warn = false)
     @test_throws ArgumentError MetidaNCA.upkimport([1.0], [0.0], [10.0], [100.0]; warn = false)
-    @test_throws ArgumentError MetidaNCA.upkimport([0.0], [1.0], [-10.0], [100.0]; warn = false)
+    negative_subject = MetidaNCA.upkimport([0.0], [1.0], [-10.0], [100.0]; warn = false)
+    @test MetidaNCA.getobs(negative_subject) == [-10.0]
+    @test_throws ArgumentError MetidaNCA.nca!(negative_subject; warn = false)
     @test_throws ArgumentError MetidaNCA.upkimport([0.0], [1.0], [Inf], [100.0]; warn = false)
     @test_throws ArgumentError MetidaNCA.upkimport([0.0], [1.0], [10.0], [Inf]; warn = false)
     @test_throws ErrorException MetidaNCA.upkimport([0.0], [Inf], [10.0], [100.0]; warn = false)

@@ -373,7 +373,6 @@ function checkupkvalues(time, conc, vol)
         stop > start || throw(ArgumentError("UPK interval $i must have end time greater than start time ($start, $stop)"))
         if conc[i] isa Number && !isnanormissing(conc[i])
             isfinite(conc[i]) || throw(ArgumentError("UPK concentration must be finite at interval $i"))
-            conc[i] < zero(conc[i]) && throw(ArgumentError("UPK concentration must be non-negative at interval $i"))
         end
         if vol[i] isa Number && !isnanormissing(vol[i])
             isfinite(vol[i]) || throw(ArgumentError("UPK volume must be finite at interval $i"))
@@ -405,7 +404,7 @@ Keywords:
 * `id` - subject identifier dictionary;
 * `warn` - `false` to suppress warnings.
 
-Start and end times must be consecutive (the start of each interval must equal the end of the previous one) and are sorted by start time. Every interval must have finite boundaries with `end > start`; negative or infinite concentrations and non-positive or infinite volumes are rejected with `ArgumentError`. If `elimrange = nothing` (default), an automatic range with the observation time type is created.
+Start and end times must be consecutive (the start of each interval must equal the end of the previous one) and are sorted by start time. Every interval must have finite boundaries with `end > start`; infinite concentrations and non-positive or infinite volumes are rejected with `ArgumentError`. Negative concentrations are preserved at import so that [`nca!`](@ref) can apply its `negative` policy; the default `negative = :error` raises `ArgumentError` during calculation. If `elimrange = nothing` (default), an automatic range with the observation time type is created.
 """
 function upkimport(stime, etime, conc, vol;
     blq = NaN, 

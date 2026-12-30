@@ -16,6 +16,7 @@ makedocs(
             "Home" => "index.md",
             "Examples" => "examples.md",
             "Details" => "details.md",
+            "Missing and BLQ" => "blq.md",
             "Parameter list" => "parameters.md",
             "API" => "api.md"
             ],
