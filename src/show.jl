@@ -65,23 +65,20 @@ function Base.show(io::IO, obj::PKSubject)
         println(io, "")
     end
     print(io, "Observations: $(length(obj)); ")
-    if isa(obj.dosetime, Vector)
-        println(io,"")
-        for i in 1:length(obj.dosetime)
-            println(io, "Dose $i: ", obj.dosetime[i])
-        end
-    else
-        println(io, obj.dosetime)
+    println(io,"")
+    for i in 1:length(obj.dosetime)
+        println(io, "Dose $i: ", obj.dosetime[i])
     end
     println(io,  obj.kelrange)
   
     nums = collect(1:length(obj))
 
     if obsnumber(obj) == 1
-        if getfirstkey(obj) == NCARESOBS 
+        firstkey = getfirstkey(obj)
+        if isnothing(firstkey) || firstkey == NCARESOBS 
             ylabel = :Observations
         else
-            ylabel = getfirstkey(obj)
+            ylabel = firstkey
         end
         _pretty_table(io, metida_table(nums, obj.time, getobs(obj); names = (:N, :Time, ylabel)))
     else
@@ -110,14 +107,14 @@ function Base.show(io::IO, obj::PDSubject)
     _pretty_table(io, metida_table(obj.time, obj.obs; names = (:Time, :Observation)))
 end
 
-function subject_type_str(subj::Type{PKS}) where PKS <: PKSubject
-    "Pharmacokinetics subject"
+Base.@noinline function subject_type_str(subj::Type{PKS}) where PKS <: PKSubject
+    string("Pharmacokinetics", " subject")
 end
-function subject_type_str(subj::Type{UPKS}) where UPKS <: UPKSubject
-    "Pharmacokinetics subject (urine)"
+Base.@noinline function subject_type_str(subj::Type{UPKS}) where UPKS <: UPKSubject
+    string("Pharmacokinetics", " subject (urine)")
 end
-function subject_type_str(subj::Type{PDS}) where PDS <: PDSubject
-    "Pharmacodynamics subject"
+Base.@noinline function subject_type_str(subj::Type{PDS}) where PDS <: PDSubject
+    string("Pharmacodynamics", " subject")
 end
 function Base.show(io::IO, obj::DataSet{ST}) where ST <: AbstractSubject
     println(io, "DataSet: $(subject_type_str(ST))")

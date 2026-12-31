@@ -1,5 +1,12 @@
 # [Parameter list](@id parameter_list)
 
+!!! info "Calculation policies"
+    The [missing and BLQ policy](@ref blq_policy) defines how these values affect
+    the parameters below. See also the policies for
+    [negative concentrations](@ref negative_policy),
+    [extrapolation](@ref extrapolation_policy), and
+    [terminal BLQ values](@ref terminal_blq_policy).
+
 ## Basic parameters
 
 ### :Cmax
@@ -16,7 +23,8 @@ Last observed concentration (>0).
 
 ### :Tlast
 
-Time of the last observed concentration (>0).
+Time of the last positive quantifiable observation. Trailing BLQ values and
+predicted points are excluded; see the [BLQ policy](@ref blq_policy).
 
 ### :Tlag
 
@@ -87,7 +95,8 @@ C_x = exp\left(ln(C_1) + \frac{(t_x-t_1)\times(ln(C_2) - ln(C_1))}{t_2 - t_1}\ri
 
 #### :AUClast
 
-Area under the curve from dose time to last observed concentration (>0).
+Area under the curve from dose time to the last positive quantifiable
+observation; later BLQ values are excluded.
 
 #### :AUMClast
 
@@ -96,11 +105,14 @@ Dose time is the starting point for this calculation.
 
 #### :AUCall
 
-All values used to calculate AUC.
+Area under the curve through the last actual retained observation. Trailing BLQ
+values contribute zero; missing observations do not extend the horizon.
 
 ### :Kel
 
 𝝺z - elimination constant. Linear regression at the terminal phase used for logarithmic transformed concentration data.
+The [BLQ policy](@ref blq_policy) excludes BLQ values before logarithmic
+transformation and uses only positive quantifiable observations.
 
 The interval is selected automatically if `kelauto = true`. Regressions are run
 over the last three points with non-zero concentration, then over the last four,
@@ -234,6 +246,11 @@ V_{ss} = CL \times MRT_\infty
 
 ##  Steady-state parameters (If τ used)
 
+For `Ctaumin`, `Ctau`, `AUCtau`, and zero-denominator cases, see
+[Missing and BLQ handling](@ref blq_policy). If `tau` extends beyond the last
+observation, steady-state parameters require a successful terminal slope for
+extrapolation; otherwise they are not calculated.
+
 τ-time = dose_time + τ
 
 ### :AUCtau
@@ -345,20 +362,36 @@ Swing_{\tau} = (C_{max} - C_{\tau}) / C_{\tau}
 
 !!! note "Zero denominators"
     `:Swing` and `:Swingtau` are absent when their denominator
-    (`C_{\tau min}` or `C_\tau`) is zero. `:Fluc` and `:Fluctau` divide by
-    `C_avg`; a zero `C_avg` produces a non-finite ratio and must not be
-    interpreted as a meaningful fluctuation.
+    (`C_{\tau min}` or `C_\tau`) is zero. `:Fluc`, `:Fluctau`, clearance and
+    other ratio parameters are absent when their denominator is zero; infinite
+    ratios are not reported.
 
 ## Partial AUC (AUC_<t1>_<t2>)
 
 Partial AUC between two arbitrary times `t1` and `t2` can be requested with
 `partials = [(t1, t2)]` in `nca!`. The result is stored as `AUC_<t1>_<t2>`.
-Points outside the measured profile are handled according to `prtext`:
+The [BLQ policy](@ref blq_policy) defines interpolation across missing samples
+and trailing-BLQ windows. Points outside the measured profile are handled
+according to `prtext`:
 
 - `:err` — an error is raised if the requested end time exceeds the last observation;
+- `:nan` — the affected partial AUC is `NaN`;
 - `:last` — integration stops at the last observation;
 - `:extr` — the terminal-phase regression extrapolates beyond the last observation
-  when `:Kel` is available.
+  according to `blqextr`;
+- `:pred` — the terminal exponential model is integrated analytically from
+  `Clast_pred` at `Tlast`, independently of `blqextr`.
+
+For `prtext = :extr`, `blqextr = :ignore` (default) excludes the tail after the
+last positive quantifiable observation (`Tlast`), `:zero` sets concentration to
+zero from the first terminal BLQ (`Tzero`), and
+`:keep` preserves the earlier behavior of extrapolating from the last working
+observation. `:extr` and `:pred` return `NaN` without terminal regression;
+`:zero` with a terminal BLQ run does not require `Kel`. See the
+[extrapolation policy](@ref extrapolation_policy) for boundary rules and analytical
+examples and the [terminal-BLQ policy](@ref terminal_blq_policy) for `blqextr`.
+The selected `partials`, `prtext`, and `blqextr` are recorded in
+`result.options`.
 
 ## Urinary excretion (UPK) parameters
 
@@ -370,11 +403,21 @@ elimination-regression parameters as PK (`:Kel`, `:HL`, `:LZ`, `:LZint`,
 
 ### Preprocessing
 
-- A zero initial excretion point is added at dose time, or at the start of the
-  first interval when it coincides with dose time.
-- Intervals before dose time and intervals with NaN/missing concentrations or
-  volumes are filtered out. Negative concentrations and non-positive volumes are
-  rejected on import with `ArgumentError`.
+- A zero initial excretion point is added at zero time when the first interval
+  starts after dose time, or at the start of the first interval otherwise.
+- Intervals before dose time are filtered out. A missing concentration or volume
+  removes the whole interval, including its volume.
+- The default BLQ rule replaces a NaN/BLQ concentration with zero but retains
+  the interval and volume. Excretion rates are recalculated after replacement.
+  BLQ intervals are excluded from terminal regression even if a custom rule
+  assigns them a positive replacement.
+- Negative concentrations are accepted by `upkimport` and processed by the
+  `negative` keyword of `nca!` before BLQ replacement. The default `:error`
+  raises `ArgumentError`; `:keep` preserves values, `:zero` replaces them with
+  zero, `:warn` preserves them with a warning, and `:drop` removes the whole
+  interval, including its volume. An empty profile after filtering is an error.
+- Infinite concentrations and non-positive or infinite volumes are rejected
+  with `ArgumentError`.
 
 ### Excretion rate and midpoint
 
@@ -400,14 +443,18 @@ Maximum excretion rate and its midpoint time.
 
 ### :Rlast
 
-Last observed excretion rate (>0).
+Last positive quantifiable excretion rate. Trailing zero and BLQ intervals do not
+define `Rlast`; if none exists, `Rlast`, `AUClast` and dependent parameters are
+absent.
 
 ### :AUClast, :AUCall, :AUCinf
 
 `:AUClast` integrates the rate profile through the midpoint of the last interval
-with a positive rate; `:AUCall` uses all retained points. When `:Kel` is
-available, `AUCinf = AUClast + Rlast / Kel` and `:AUCpct` is the extrapolated
-percentage.
+with a positive quantifiable rate; `:AUCall` uses all retained points. When
+`:Kel` is available, `AUCinf = AUClast + Rlast / Kel` and `:AUCpct` is the
+extrapolated percentage. For an all-BLQ profile, `AR` and `AUCall` are zero,
+`Vol` includes the retained collection volumes, and terminal parameters are
+absent.
 
 !!! note
     The UPK rate method and midpoint convention follow the standard urinary
@@ -492,10 +539,8 @@ Intervals to Sparse Sampling*, DOI 10.1023/A:1016255124336.
 
 ## References
 
-- Gabrielsson J, Weiner D. Non-compartmental analysis (2012), PMID 23007438,
-  DOI 10.1007/978-1-62703-050-2_16.
-- Certara Phoenix NCA computation rules —
-  <https://onlinehelp.certara.com/phoenix/8.2/topics/ncacomprules.htm>.
+- [Gabrielsson J, Weiner D. Non-compartmental analysis (2012)](https://pubmed.ncbi.nlm.nih.gov/23007438/),
+  PMID 23007438, DOI 10.1007/978-1-62703-050-2_16.
 - MonolixSuite PKanalix parameters —
   <https://monolixsuite.slp-software.com/pkanalix/2024R1/parameters>.
 - Bailer AJ (1988), DOI 10.1007/BF01062139; Nedelman JR et al., DOI

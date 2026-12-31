@@ -32,6 +32,15 @@ function setdosetime!(data::PKSubject, dosetime::DoseTime)
     data
 end
 
+function setdosetime!(data::UPKSubject, dosetime::AbstractVector{<:DoseTime})
+    data.dosetime = Vector{DoseTime}(dosetime)
+    data
+end
+
+function setdosetime!(data::UPKSubject, dosetime::DoseTime)
+    setdosetime!(data, [dosetime])
+end
+
 #DS ind Int
 """
     setdosetime!(data::DataSet{T}, dosetime::DoseTime, ind::Int) where T <: AbstractSubject
@@ -86,6 +95,10 @@ Return dose time (`DoseTime` or vector of `DoseTime`) of subject `data`.
 """
 function getdosetime(data::AbstractSubject)
     data.dosetime
+end
+
+function getdosetime(data::UPKSubject)
+    length(data.dosetime) == 1 ? only(data.dosetime) : data.dosetime
 end
 
 

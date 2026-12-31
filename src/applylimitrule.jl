@@ -6,7 +6,7 @@
 Apply `rule` to subject `data` (PK or PD). For multiple PK channels, `obs` selects
 the channel used for BLQ replacement.
 
-* STEP 1: if `rule.replace_blq` is `true`, NaN or values <= `rule.lloq` are replaced with `rule.btmax` (at or before `tmax`) or `rule.atmax` (after `tmax`).
+* STEP 1: if `rule.replace_blq` is `true`, NaN or values < `rule.lloq` are replaced with `rule.btmax` (at or before `tmax`) or `rule.atmax` (after `tmax`).
 
 * STEP 2: if `rule.drop_missing` is `true`, all missing values are dropped.
 
@@ -133,7 +133,7 @@ function applylimitrule!(time, obs, rule::LimitRule)
     #Replace BLQ  rule
     if rule.replace_blq
         for i = 1:obsn
-            if !ismissing(obs[i]) && (isnan(obs[i]) || obs[i] <= rule.lloq)
+            if !ismissing(obs[i]) && (isnan(obs[i]) || obs[i] < rule.lloq)
                 if i <= tmaxn
                     obs[i] = rule.btmax
                 else

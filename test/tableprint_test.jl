@@ -5,6 +5,8 @@ function tableprint_string(args...; kwargs...)
 end
 
 @testset "Internal compact table rendering" begin
+    @test MetidaNCA._siground(3, 4) === 3
+    @test MetidaNCA._siground("value", 4) == "value"
     table = MetidaNCA.metida_table([1, 2, 3], [0.0, 1, 2], [0.0, 10, 5]; names = (:N, :Time, :Observations))
     expected = " ------- --------- -------------- \n" *
         "      N      Time   Observations\n" *

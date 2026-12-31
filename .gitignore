@@ -4,6 +4,7 @@ bin-release/
 [Oo]bj/
 [Bb]in/
 
+*.cov
 ./audit
 
 # Other files and folders

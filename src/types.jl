@@ -81,19 +81,36 @@ mutable struct ElimRange{T}
         else
             kelauto = true
         end
-        ElimRange(kelstart, kelend, kelauto, kelexcl)
+        if T <: Int return ElimRange(float(kelstart), float(kelend), kelauto, float.(kelexcl)) end
+        return ElimRange(kelstart, kelend, kelauto, kelexcl)
     end
-    function ElimRange(kelstart, kelend, kelauto, kelexcl::Vector{T})::ElimRange where T
-        ElimRange(T(kelstart), T(kelend), kelauto, kelexcl)
-    end
-    function ElimRange(;kelstart = zero(Float64), kelend = zero(Float64), kelauto::Bool = true, kelexcl = nothing) 
-        if isnothing(kelexcl) 
-            kelexcl = Float64[]
-        elseif kelexcl isa AbstractVector{Integer}
-            kelexcl = float.(kelexcl)
+    function ElimRange(;kelstart = zero(Float64), kelend = zero(Float64), kelauto::Bool = true, kelexcl = nothing)
+        exclusions = isnothing(kelexcl) ? () : Tuple(kelexcl)
+        values = promote(kelstart, kelend, exclusions...)
+        if first(values) isa Integer
+            values = float.(values)
         end
-        ElimRange(kelstart, kelend, kelauto, kelexcl)
+        T = typeof(first(values))
+        ElimRange(values[1], values[2], kelauto, T[values[3:end]...])
     end
+end
+
+function ElimRange(kelstart, kelend, kelauto::Bool, kelexcl::AbstractVector)
+    values = promote(kelstart, kelend, Tuple(kelexcl)...)
+    if first(values) isa Integer
+        values = float.(values)
+    end
+    T = typeof(first(values))
+    ElimRange(values[1], values[2], kelauto, T[values[3:end]...])
+end
+
+function ElimRange(kelstart, kelend, kelexcl::AbstractVector)
+    values = promote(kelstart, kelend, Tuple(kelexcl)...)
+    if first(values) isa Integer
+        values = float.(values)
+    end
+    T = typeof(first(values))
+    ElimRange(values[1], values[2], values[1] >= values[2], T[values[3:end]...])
 end
 
 abstract type AbstractCovariate end
@@ -304,12 +321,12 @@ end
 * `lloq` - LLOQ - low limit of quantification;
 * `btmax` - value for points before Tmax;
 * `atmax` - value for points after Tmax;
-* `replace_blq` - if `true`, NaN and values <= lloq are replaced with `btmax` (before Tmax) and `atmax` (after Tmax);
+* `replace_blq` - if `true`, NaN and values < lloq are replaced with `btmax` (before Tmax) and `atmax` (after Tmax);
 * `drop_missing` - if `true`, all missing values are dropped.
 
 Rule for PK subject.
 
-* STEP 1: if `replace_blq`, NaN or values <= lloq are replaced with `btmax` and `atmax` values;
+* STEP 1: if `replace_blq`, NaN or values < lloq are replaced with `btmax` and `atmax` values;
 * STEP 2: if `drop_missing`, all missing values are dropped.
 
 See also: [`applylimitrule!`](@ref)
@@ -357,19 +374,22 @@ mutable struct UPKSubject{T <: Tuple{Number, Number}, O <: Union{Number, Missing
     obs::Vector{O}
     vol::Vector{VOL}
     kelrange::ElimRange
-    dosetime::DoseTime
+    dosetime::Vector{DoseTime}
     #keldata::KelData
     id::Dict{Symbol, V}
-    function UPKSubject(time::Vector{T}, conc::Vector{O}, vol::Vector{VOL}, kelrange::ElimRange, dosetime::DoseTime, id::Dict{Symbol, V} = Dict{Symbol, Any}()) where T <: Tuple{Number, Number} where O <: Union{Number, Missing} where VOL <: Union{Number, Missing} where V
-        new{T, O, VOL, V}(time, conc, vol, kelrange, dosetime, id)
+    function UPKSubject(time::Vector{T}, conc::Vector{O}, vol::Vector{VOL}, kelrange::ElimRange, dosetime::AbstractVector{<:DoseTime}, id::Dict{Symbol, V} = Dict{Symbol, Any}()) where T <: Tuple{Number, Number} where O <: Union{Number, Missing} where VOL <: Union{Number, Missing} where V
+        new{T, O, VOL, V}(time, conc, vol, kelrange, Vector{DoseTime}(dosetime), id)
     end
-    function UPKSubject(time::AbstractVector{Tuple{S,E}}, conc::Vector, vol::Vector, kelrange::ElimRange, dosetime::DoseTime, id::Dict{Symbol, V}) where V where S where E
+    function UPKSubject(time::AbstractVector{Tuple{S,E}}, conc::Vector, vol::Vector, kelrange::ElimRange, dosetime::AbstractVector{<:DoseTime}, id::Dict{Symbol, V}) where V where S where E
         ttype = promote_type(S, E)
         converted = Vector{Tuple{ttype, ttype}}(undef, length(time))
         for i = 1:length(time)
             converted[i] = (convert(ttype, time[i][1]), convert(ttype, time[i][2]))
         end
         UPKSubject(converted, conc, vol, kelrange, dosetime, id)
+    end
+    function UPKSubject(time, conc, vol, kelrange, dosetime::DoseTime, id = Dict{Symbol, Any}())
+        UPKSubject(time, conc, vol, kelrange, [dosetime], id )
     end
 end
 
@@ -408,7 +428,9 @@ end
 #
 function getobs(subj::T, obs::Symbol = NCARESOBS) where T <: PKSubject
     o = getfield(subj, :obs)
-    if length(o) > 1 && obs == NCARESOBS 
+    if o isa AbstractVector
+        return o
+    elseif length(o) > 1 && obs == NCARESOBS 
         error("Multiple observation used. No name provided.")
     elseif length(o) == 1 && obs == NCARESOBS 
         return first(o)
@@ -419,6 +441,12 @@ end
 function getobs(subj::T, obs::Symbol = NCARESOBS) where T <: AbstractSubject
     return getfield(subj, :obs)
 end
+function getobstype(subj::T, obs::Symbol = NCARESOBS) where T <: AbstractSubject
+    return eltype(getobs(subj, obs))
+end
+
+
+
 
 
 function getfirstkey(subj::PKSubject)

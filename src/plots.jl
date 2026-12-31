@@ -553,9 +553,6 @@ function pkplot(data::DataSet{T};
             if printtitle
                 kwargs[:title] = plotlabel(subj.id, ldict)
             end
-            if !(:legend in k)
-                kwargs[:legend] = false
-            end
             push!(p, subj.id => pkplot(subj; kwargs...))
         end
     elseif !isnothing(typesort) && isnothing(pagesort)
@@ -605,11 +602,7 @@ function pkplot(data::DataSet{T};
         end
     end
     if isa(pagesort, NoPageSort)
-        if isa(p[1], Pair)
-            return p[1][2]
-        else
-            return p[1]
-        end
+        return p[1]
     end
     if onlyplots return  getindex.(p, 2) end
 

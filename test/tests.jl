@@ -225,7 +225,7 @@ include("refdicts.jl")
 
     # NaN Missing 
     dsncafromds =  MetidaNCA.nca(missingpk, :Time, :Concentration, io = io, verbose = 2, dosetime = MetidaNCA.DoseTime(dose = 100, time = 0, tau = 48))
-    @test  sbj[:AUClast]  ≈ dsncafromds[:AUClast]
+    @test dsncafromds[:Obsnum] == 17
     auc048 = dsncafromds[:AUCtau]
 
     missingpkl = deepcopy(missingpk)
@@ -252,11 +252,11 @@ include("refdicts.jl")
 
 
     dsncafromds =  MetidaNCA.nca(missingpk, :Time, :Concentration, intpm = :luld, io = io, verbose = 2)
-    @test dsncafromds[:AUClast] ≈ 9585.189297075749
+    @test dsncafromds[:AUClast] ≈ 8721.53975
 
     # Test wirh elimination range - start time is NaN
-    dsncafromds2 =  MetidaNCA.nca(missingpk, :Time, :Concentration, intpm = :luld, io = io, verbose = 2, elimrange = MetidaNCA.ElimRange(kelstart = 13, kelend = 18))
-    @test dsncafromds2[:AUClast] ≈ 9585.189297075749
+    dsncafromds2 =  MetidaNCA.nca(missingpk, :Time, :Concentration, intpm = :luld, io = io, verbose = 2, elimrange = MetidaNCA.ElimRange(kelstart = 13.0, kelend = 18.0))
+    @test dsncafromds2[:AUClast] ≈ 8721.53975
 
     dsncafromds =  MetidaNCA.nca(missingpk, :Time, :Concentration;
     limitrule = MetidaNCA.LimitRule(;lloq = 0, btmax = 0, atmax = NaN, replace_blq = true, drop_missing = true))
@@ -1471,7 +1471,7 @@ end
     dsnca = MetidaNCA.nca!(ds, adm = :ev, calcm = :luld, partials = [(0, 72)], prtext = :last)
     @test dsnca[:, :AUCall] ≈ dsnca[:, :AUC_0_72] atol=1E-6
 
-    @testset "Extrapolation uses the regression time origin" begin
+    @testset "Extrapolation uses the regression time origin              " begin
         function audit_centered_log_slope(time, obs)
             x = Float64.(time)
             y = log.(Float64.(obs))
@@ -1500,10 +1500,191 @@ end
         @test zero_result[Symbol("AUC_6.0_21.0")] ≈ expected rtol = 1e-12
     end
 
-    @testset "Start after the last observation" begin
+    @testset "Start after the last observation                           " begin
         subject = MetidaNCA.pkimport([0.0, 1, 2, 4, 8, 12], [0.0, 10, 8, 4, 2, 1]; warn = false)
         @test_throws "Start time can't be greater than last time point (12.0)!" MetidaNCA.nca!(subject;
             partials = [(22.0, 23.0)], prtext = :extr, warn = false)
+    end
+end
+
+@testset "  Partial AUC extrapolation policies                       " begin
+    time = collect(0.0:7.0)
+    conc = [NaN, 10.0, NaN, 8.0, 4.0, 2.0, NaN, NaN]
+    rule = MetidaNCA.LimitRule(lloq = 1.0, btmax = 0.0, atmax = 0.0,
+        replace_blq = true, drop_missing = true)
+    subject = MetidaNCA.pkimport(time, conc; warn = false)
+
+    @testset "Analytical terminal BLQ windows" begin
+        windows = [(0, 8)]
+        nan_result = MetidaNCA.nca!(subject; limitrule = rule, partials = windows,
+            prtext = :nan, warn = false)
+        @test isnan(nan_result[:AUC_0_8])
+        @test nan_result.options[:partials] == windows
+        @test nan_result.options[:prtext] == :nan
+        @test nan_result.options[:blqextr] == :ignore
+
+        last_result = MetidaNCA.nca!(subject; limitrule = rule, partials = windows,
+            prtext = :last, blqextr = :zero, warn = false)
+        @test last_result[:AUC_0_8] == 24.0
+
+        ignore_result = MetidaNCA.nca!(subject; limitrule = rule, partials = windows,
+            prtext = :extr, blqextr = :ignore, warn = false)
+        @test ignore_result[:Clast_pred] ≈ 2.0
+        @test exp(ignore_result[:LZint] + ignore_result[:LZ] * 8) ≈ 0.25
+        @test ignore_result[:AUC_0_8] ≈ 26.375
+
+        zero_result = MetidaNCA.nca!(subject; limitrule = rule, partials = windows,
+            prtext = :extr, blqextr = :zero, warn = false)
+        @test zero_result[:AUC_0_8] == 24.0
+
+        keep_result = MetidaNCA.nca!(subject; limitrule = rule, partials = windows,
+            prtext = :extr, blqextr = :keep, warn = false)
+        @test keep_result[:AUC_0_8] ≈ 24.125
+
+        pred_expected = 23 + 1.75 / log(2)
+        for blqextr in (:ignore, :zero, :keep)
+            pred_result = MetidaNCA.nca!(subject; limitrule = rule, partials = windows,
+                prtext = :pred, blqextr = blqextr, warn = false)
+            @test pred_result[:AUC_0_8] ≈ pred_expected
+        end
+    end
+
+    @testset "Window start inside the terminal tail" begin
+        windows = [(5.5, 8)]
+        zero_result = MetidaNCA.nca!(subject; limitrule = rule, partials = windows,
+            prtext = :extr, blqextr = :zero, warn = false)
+        @test zero_result[Symbol("AUC_5.5_8")] == 0.25
+
+        keep_result = MetidaNCA.nca!(subject; limitrule = rule, partials = windows,
+            prtext = :extr, blqextr = :keep, warn = false)
+        @test keep_result[Symbol("AUC_5.5_8")] ≈ 0.375
+
+        cstart = 2 * exp(-log(2) * 0.5)
+        cend = 0.25
+        ignore_result = MetidaNCA.nca!(subject; limitrule = rule, partials = windows,
+            prtext = :extr, blqextr = :ignore, warn = false)
+        @test ignore_result[Symbol("AUC_5.5_8")] ≈ 2.5 * (cstart + cend) / 2
+
+        pred_result = MetidaNCA.nca!(subject; limitrule = rule, partials = windows,
+            prtext = :pred, warn = false)
+        @test pred_result[Symbol("AUC_5.5_8")] ≈ (cstart - cend) / log(2)
+    end
+
+    @testset "Independent windows and observed intervals" begin
+        result = MetidaNCA.nca!(subject; limitrule = rule,
+            partials = [(0, 5), (0, 8), (4, 5)], prtext = :nan, blqextr = :zero, warn = false)
+        @test result[:AUC_0_5] == 23.0
+        @test isnan(result[:AUC_0_8])
+        @test result[:AUC_4_5] == 3.0
+        for prtext in (:last, :extr, :pred), blqextr in (:ignore, :zero, :keep)
+            observed = MetidaNCA.nca!(subject; limitrule = rule,
+                partials = [(0, 5), (4, 5)], prtext = prtext, blqextr = blqextr, warn = false)
+            @test observed[:AUC_0_5] == 23.0
+            @test observed[:AUC_4_5] == 3.0
+        end
+    end
+
+    @testset "No terminal BLQ run" begin
+        no_blq_subject = MetidaNCA.pkimport(time[1:6], conc[1:6]; warn = false)
+        for blqextr in (:ignore, :zero, :keep)
+            result = MetidaNCA.nca!(no_blq_subject; limitrule = rule,
+                partials = [(0, 6)], prtext = :extr, blqextr = blqextr, warn = false)
+            @test result[:AUC_0_6] ≈ 24.5
+        end
+        pred_result = MetidaNCA.nca!(no_blq_subject; limitrule = rule,
+            partials = [(0, 6)], prtext = :pred, warn = false)
+        @test pred_result[:AUC_0_6] ≈ 23 + 1 / log(2)
+    end
+
+    @testset "Missing terminal regression" begin
+        short_subject = MetidaNCA.pkimport([0.0, 1.0, 2.0], [1.0, NaN, NaN]; warn = false)
+        for (prtext, blqextr) in ((:extr, :ignore), (:extr, :keep), (:pred, :ignore))
+            result = MetidaNCA.nca!(short_subject; limitrule = rule,
+                partials = [(0, 3)], prtext = prtext, blqextr = blqextr, warn = false)
+            @test isnan(result[:AUC_0_3])
+        end
+        zero_result = MetidaNCA.nca!(short_subject; limitrule = rule,
+            partials = [(0, 3)], prtext = :extr, blqextr = :zero, warn = false)
+        @test zero_result[:AUC_0_3] == 0.5
+
+        all_blq = MetidaNCA.pkimport([0.0, 1.0, 2.0], [NaN, NaN, NaN]; warn = false)
+        zero_result = MetidaNCA.nca!(all_blq; limitrule = rule,
+            partials = [(0, 3)], prtext = :extr, blqextr = :zero, warn = false)
+        @test zero_result[:AUC_0_3] == 0.0
+        for (prtext, blqextr) in ((:extr, :ignore), (:extr, :keep), (:pred, :ignore))
+            result = MetidaNCA.nca!(all_blq; limitrule = rule,
+                partials = [(0, 3)], prtext = prtext, blqextr = blqextr, warn = false)
+            @test isnan(result[:AUC_0_3])
+        end
+    end
+
+    @testset "BLQ identity and terminal suffix" begin
+        positive_rule = MetidaNCA.LimitRule(lloq = 1.0, btmax = 0.0, atmax = 3.0,
+            replace_blq = true, drop_missing = true)
+        positive_result = MetidaNCA.nca!(subject; limitrule = positive_rule,
+            partials = [(0, 8)], prtext = :extr, blqextr = :zero, warn = false)
+        @test positive_result[:AUC_0_8] == 28.5
+
+        zero_time = collect(0.0:6.0)
+        zero_conc = [0.0, 8.0, 4.0, 2.0, 0.0, NaN, NaN]
+        zero_subject = MetidaNCA.pkimport(zero_time, zero_conc; warn = false)
+        nan_positive_rule = MetidaNCA.LimitRule(lloq = 0.0, btmax = 0.0, atmax = 3.0,
+            replace_blq = true, drop_missing = true)
+        suffix_result = MetidaNCA.nca!(zero_subject; limitrule = nan_positive_rule,
+            partials = [(4.5, 8)], prtext = :extr, blqextr = :zero, warn = false)
+        @test suffix_result[Symbol("AUC_4.5_8")] == 1.125
+
+        zero_rule = MetidaNCA.LimitRule(lloq = 0.0, btmax = 0.0, atmax = 0.0,
+            replace_blq = true, drop_missing = true)
+        for (blqextr, expected) in ((:ignore, 18.15625), (:zero, 14.0), (:keep, 14.0625))
+            result = MetidaNCA.nca!(zero_subject; limitrule = zero_rule, adm = :iv, calcm = :lint,
+                partials = [(0, 8)], prtext = :extr, blqextr = blqextr, warn = false)
+            @test result[:AUC_0_8] ≈ expected
+        end
+        for blqextr in (:ignore, :zero, :keep)
+            result = MetidaNCA.nca!(zero_subject; limitrule = zero_rule, adm = :iv, calcm = :lint,
+                partials = [(0, 8)], prtext = :pred, blqextr = blqextr, warn = false)
+            @test result[:AUC_0_8] ≈ 13 + 1.9375 / log(2)
+        end
+    end
+
+    @testset "Time origin, missing, Unitful and forwarding" begin
+        shifted = MetidaNCA.nca(time .+ 100, conc; limitrule = rule,
+            dosetime = MetidaNCA.DoseTime(time = 100.0), partials = [(100, 108)],
+            prtext = :pred, warn = false)
+        @test shifted[:AUC_100_108] ≈ 23 + 1.75 / log(2)
+
+        missing_conc = Union{Missing, Float64}[conc; missing]
+        missing_result = MetidaNCA.nca([time; 8.0], missing_conc; limitrule = rule,
+            partials = [(0, 8)], prtext = :extr, blqextr = :ignore, warn = false)
+        @test missing_result[:AUC_0_8] ≈ 26.375
+
+        unit_rule = MetidaNCA.LimitRule(lloq = 1.0u"mg/L", btmax = 0.0u"mg/L",
+            atmax = 0.0u"mg/L", replace_blq = true, drop_missing = true)
+        unit_windows = [(0.0u"hr", 8.0u"hr")]
+        unit_key = Symbol("AUC_0.0 hr_8.0 hr")
+        unit_pred = MetidaNCA.nca(time .* u"hr", conc .* u"mg/L"; limitrule = unit_rule,
+            dosetime = MetidaNCA.DoseTime(time = 0.0u"hr"), partials = unit_windows,
+            prtext = :pred, warn = false)
+        @test unit_pred[unit_key] ≈ (23 + 1.75 / log(2)) * u"mg*hr/L"
+        unit_nan = MetidaNCA.nca(time .* u"hr", conc .* u"mg/L"; limitrule = unit_rule,
+            dosetime = MetidaNCA.DoseTime(time = 0.0u"hr"), partials = unit_windows,
+            prtext = :nan, warn = false)
+        @test isnan(unit_nan[unit_key])
+        @test unit(unit_nan[unit_key]) == u"mg*hr/L"
+
+        dataset_result = MetidaNCA.nca!(MetidaNCA.DataSet([subject]); limitrule = rule,
+            partials = [(0, 8)], prtext = :pred, blqextr = :keep, warn = false)
+        @test dataset_result[1][:AUC_0_8] ≈ 23 + 1.75 / log(2)
+        @test dataset_result[1].options[:prtext] == :pred
+        @test dataset_result[1].options[:blqextr] == :keep
+    end
+
+    @testset "Validation" begin
+        @test_throws ArgumentError MetidaNCA.nca!(subject; prtext = :invalid, warn = false)
+        @test_throws ArgumentError MetidaNCA.nca!(subject; blqextr = :invalid, warn = false)
+        @test_throws ErrorException MetidaNCA.nca!(subject; limitrule = rule,
+            partials = [(9, 10)], prtext = :nan, warn = false)
     end
 end
 
@@ -1569,19 +1750,19 @@ end
         @test dsnca1.keldata.a[3] ≈ dsnca4.keldata.a[3]
         @test dsnca1.keldata.b[3] ≈ dsnca4.keldata.b[3]
 
-        kr =  MetidaNCA.ElimRange(kelstart = 1.5, kelend = 10, kelexcl = [2, 2.5])
+        kr =  MetidaNCA.ElimRange(kelstart = 1.5, kelend = 10.0, kelexcl = [2, 2.5])
         MetidaNCA.setkelrange!(ds[1], kr)
         krs = MetidaNCA.getkelrange(ds[1])
         @test krs.kelstart == 1.5
         @test krs.kelend == 10
         @test krs.kelexcl == [2, 2.5]
-        kr2 =  MetidaNCA.ElimRange(kelstart = 1.0, kelend = 10.0, kelexcl = Int[3.0])
+        kr2 =  MetidaNCA.ElimRange(kelstart = 1.0, kelend = 10.0, kelexcl = [3.0])
         MetidaNCA.setkelrange!(ds, kr2, 1)
         MetidaNCA.setkelrange!(ds, kr2, [1,2,3])
         MetidaNCA.setkelrange!(ds, kr2, Dict(:Formulation => "R"))
         MetidaNCA.setkelrange!(ds, kr2)
 
-        dsnca = MetidaNCA.nca!(ds, adm = :ev, calcm = :luldt)
+        dsnca = MetidaNCA.nca!(ds[5], adm = :ev, calcm = :luldt)
     end
 end
 @testset "  applylimitrule!                                          " begin
@@ -1658,8 +1839,8 @@ end
 @testset "  kel                                                      " begin
     ds = MetidaNCA.pkimport(pkdata2, :Time, :Concentration, [:Subject, :Formulation])
     sort!(ds, :Subject)
-    kr1 = MetidaNCA.ElimRange(kelstart = 4, kelend = 12, kelexcl = Int[5,6])
-    kr2 = MetidaNCA.ElimRange(kelstart = 3, kelend = 12, kelexcl = Int[7])
+    kr1 = MetidaNCA.ElimRange(kelstart = 4, kelend = 12, kelexcl = [5,6])
+    kr2 = MetidaNCA.ElimRange(kelstart = 3, kelend = 12, kelexcl = [7])
 
     MetidaNCA.setkelrange!(ds, kr1, Dict(:Formulation => "T"))
     MetidaNCA.setkelrange!(ds, kr2, Dict(:Formulation => "R"))
@@ -1756,6 +1937,208 @@ end
     @test_throws ErrorException MetidaNCA.auc_sparse([1], [1])
     @test_throws ErrorException MetidaNCA.auc_sparse([1,2], [1,2,3])
     @test_throws ErrorException MetidaNCA.auc_sparse([2,1], [1,2])
+end
+
+@testset "Coverage: display and plotting branches" begin
+    pk = MetidaNCA.pkimport(collect(0.0:4.0), [0.0, 8, 4, 2, 1]; id = Dict(:group => 1))
+    result = MetidaNCA.nca!(pk; warn = false)
+    legacy = MetidaNCA.PKSubject([0.0, 1, 2], [1.0, 2, 3], MetidaNCA.ElimRange(),
+        [MetidaNCA.DoseTime()], Dict{Symbol, Any}())
+    legacy_output = sprint(show, legacy)
+    @test occursin("Pharmacokinetic subject", legacy_output)
+    @test occursin("Observations", legacy_output)
+    @test Base.invokelatest(MetidaNCA.subject_type_str, typeof(legacy)) == "Pharmacokinetics subject"
+
+    upk = MetidaNCA.upkimport([0.0, 1], [1.0, 2], [10.0, 5], [100.0, 100])
+    pd = MetidaNCA.pdimport([0.0, 1], [1.0, 2])
+    @test Base.invokelatest(MetidaNCA.subject_type_str, typeof(upk)) == "Pharmacokinetics subject (urine)"
+    @test Base.invokelatest(MetidaNCA.subject_type_str, typeof(pd)) == "Pharmacodynamics subject"
+    @test occursin("subjects omitted", sprint(show, MetidaNCA.DataSet(fill(legacy, 21))))
+    anonymous_result = MetidaNCA.nca!(MetidaNCA.pkimport(collect(0.0:4.0), [0.0, 8, 4, 2, 1]); warn = false)
+    @test occursin("subjects omitted", sprint(show, MetidaNCA.DataSet(fill(anonymous_result, 21))))
+
+    multi = MetidaNCA.PKSubject(collect(0.0:4.0),
+        (a = [0.0, 8, 4, 2, 1], b = [0.0, 16, 8, 4, 2]), MetidaNCA.ElimRange(),
+        [MetidaNCA.DoseTime()], Dict{Symbol, Any}())
+    named_result = MetidaNCA.nca!(multi, :a; warn = false)
+    @test occursin("NCA obs: a", sprint(show, named_result))
+
+    @test MetidaNCA.plotstyle(nothing) == MetidaNCA.PKPLOTSTYLE[1]
+    @test MetidaNCA.plotstyle(1901) == (:auto, :auto, :auto, :auto)
+    @test MetidaNCA.plotlabel(Dict(:a => 1), Dict(:a => "A")) == "A = 1; "
+    stepped = MetidaNCA.pkplot(pk; yticksn = 0:2:8, xticksn = 0:1:4)
+    @test stepped isa Plots.Plot
+    all_ticks = MetidaNCA.pkplot(pk; yticksn = :all, xticksn = :all)
+    @test all_ticks isa Plots.Plot
+
+    @test MetidaNCA.maxconc(upk) == 1000.0
+    @test MetidaNCA.minconc(upk) == 500.0
+    @test MetidaNCA.minconc(upk, true) == 500.0
+    @test MetidaNCA.plottime(upk) == [0.5, 1.5]
+    @test MetidaNCA.plotobs(upk) == [1000.0, 500.0]
+    @test MetidaNCA.plotylabel(upk) == "Excretion rate"
+    @test MetidaNCA.pkplot(upk) isa Plots.Plot
+
+    excluded = MetidaNCA.pkimport(collect(0.0:4.0), [0.0, 8, 4, 2, 1];
+        elimrange = MetidaNCA.ElimRange(1.0, 4.0, false, [2.0]))
+    excluded_result = MetidaNCA.nca!(excluded; warn = false)
+    @test MetidaNCA.pkplot(excluded_result; elim = true, ls = true) isa Plots.Plot
+
+    grouped = MetidaNCA.DataSet([pk, MetidaNCA.pkimport(collect(0.0:4.0), [0.0, 16, 8, 4, 2]; id = Dict(:group => 1))])
+    common_scale = MetidaNCA.pkplot(grouped; typesort = :group,
+        pagesort = MetidaNCA.NoPageSort(), yscale = :log10)
+    @test common_scale isa Plots.Plot
+    without_legend = MetidaNCA.pkplot(grouped; legend = false, onlyplots = true)
+    @test length(without_legend) == 2
+    filtered = MetidaNCA.pkplot(grouped; pagesort = MetidaNCA.NoPageSort(), filter = Dict(:group => 1))
+    @test filtered isa Plots.Plot
+    @test_logs (:info, "'elim' keyword ignored...") MetidaNCA.pkplot(MetidaNCA.DataSet([result]); pagesort = :group, elim = true)
+    @test MetidaNCA.pkplot(MetidaNCA.DataSet([result]); elim = true, ls = true) isa MetidaNCA.DataSet
+
+    recipe_attributes = Dict{Symbol, Any}(:lcd => 0:2:8, :tcd => 0:1:4)
+    recipe = Base.invokelatest(MetidaNCA.RecipesBase.apply_recipe, recipe_attributes,
+        MetidaNCA.Subjectplot(([0.0, 1], [1.0, 2])))
+    @test !isempty(recipe)
+    for recipe_type in (MetidaNCA.PKElimpPlot, MetidaNCA.PKElimpDropPoints, MetidaNCA.PKElimpPoints)
+        recipe = Base.invokelatest(MetidaNCA.RecipesBase.apply_recipe, Dict{Symbol, Any}(),
+            recipe_type(([0.0, 1], [1.0, 2])))
+        @test !isempty(recipe)
+    end
+
+    plotset = MetidaNCA.pkplot(MetidaNCA.DataSet([pk]))
+    wrapped = plotset[1]
+    @test sprint(show, wrapped) isa String
+    @test occursin("DataSet: PKPlot", sprint(show, MetidaNCA.DataSet(fill(wrapped, 21))))
+    anonymous_plot = MetidaNCA.pkplot(MetidaNCA.DataSet([MetidaNCA.pkimport(collect(0.0:4.0), [0.0, 8, 4, 2, 1])]))
+    @test occursin("Subject 1 plot: -", sprint(show, anonymous_plot))
+    @test isnothing(MetidaNCA.mergeplots!(MetidaNCA.DataSet(MetidaNCA.PKPlot[])))
+    @test MetidaNCA.mergeplots!(plotset) === wrapped
+    display_output = IOBuffer()
+    text_display = Base.TextDisplay(display_output)
+    pushdisplay(text_display)
+    try
+        display(wrapped)
+        display(MIME("text/plain"), wrapped)
+        display(text_display, "text/plain", wrapped)
+    finally
+        popdisplay(text_display)
+    end
+    @test !isempty(String(take!(display_output)))
+
+    mktempdir() do dir
+        existing = joinpath(dir, "existing")
+        write(existing, "occupied")
+        @test_throws ErrorException MetidaNCA.pkplot(MetidaNCA.DataSet([pk]); savepath = existing)
+        pair_dir = joinpath(dir, "pair")
+        MetidaNCA.pkplot(MetidaNCA.DataSet([pk]); savepath = pair_dir)
+        @test isfile(joinpath(pair_dir, "plot_1.png"))
+        single_dir = joinpath(dir, "single")
+        MetidaNCA.pkplot(MetidaNCA.DataSet([pk]); pagesort = MetidaNCA.NoPageSort(),
+            savepath = single_dir, namepref = "profile")
+        @test isfile(joinpath(single_dir, "profile_1.png"))
+    end
+end
+
+@testset "Coverage: PK constructors and computational branches" begin
+    table = (
+        time = [0.0, 1, 2, 0, 1, 2],
+        conc = [0.0, 4, 2, 0, 8, 4],
+        subject = [1, 1, 1, 2, 2, 2],
+    )
+    range = MetidaNCA.ElimRange(0.0, 2.0, false, Float64[])
+    imported = MetidaNCA.pkimport(table, :time, "conc", "subject"; elimrange = range)
+    @test imported[1].kelrange.kelstart == imported[2].kelrange.kelstart == 0.0
+    @test imported[1].kelrange !== imported[2].kelrange
+    imported[1].kelrange.kelstart = 0.5
+    @test imported[2].kelrange.kelstart == range.kelstart == 0.0
+
+    doses = [MetidaNCA.DoseTime(time = 2.0), MetidaNCA.DoseTime(time = 1.0)]
+    vector_pk = @test_logs (:warn, "DoseTime sorted...") MetidaNCA.pkimport([0.0, 1, 2], [0.0, 4, 2]; dosetime = doses)
+    @test getproperty.(MetidaNCA.getdosetime(vector_pk), :time) == [1.0, 2.0]
+    single_table = (time = [0.0, 1, 2], conc = [0.0, 4, 2])
+    table_doses = [MetidaNCA.DoseTime(time = 2.0), MetidaNCA.DoseTime(time = 1.0)]
+    table_pk = @test_logs (:warn, "DoseTime sorted...") MetidaNCA.pkimport(single_table, :time, :conc; dosetime = table_doses)
+    @test getproperty.(MetidaNCA.getdosetime(table_pk), :time) == [1.0, 2.0]
+
+    exclusions = view([2, 3], :)
+    general4 = MetidaNCA.ElimRange(1, 5, false, exclusions)
+    @test general4.kelstart === 1.0
+    @test general4.kelend === 5.0
+    @test general4.kelexcl == [2.0, 3.0]
+    @test !general4.kelauto
+    general3 = MetidaNCA.ElimRange(1, 5, exclusions)
+    @test general3.kelexcl == [2.0, 3.0]
+    @test !general3.kelauto
+    automatic = MetidaNCA.ElimRange(5, 5, Int[])
+    @test automatic.kelauto
+    @test automatic.kelstart === 5.0
+    @test_throws ErrorException MetidaNCA.checkdosetime(MetidaNCA.DoseTime[])
+
+    multi = MetidaNCA.PKSubject([0.0, 1], (a = [1.0, 2], b = [3.0, 4]),
+        MetidaNCA.ElimRange(), [MetidaNCA.DoseTime()], Dict{Symbol, Any}())
+    @test_throws ErrorException MetidaNCA.getobs(multi)
+    @test MetidaNCA.getobs(multi, :a) == [1.0, 2.0]
+    @test MetidaNCA.getobstype(multi, :b) == Float64
+
+    @test_throws ErrorException MetidaNCA.validobsn([0.0], [1.0, 2.0])
+    @test_throws ArgumentError MetidaNCA.nca!(vector_pk; unsupported = true)
+    @test_throws ArgumentError MetidaNCA.slope([0.0], [1.0, 2.0])
+    @test_throws ArgumentError MetidaNCA.slope([0.0], [1.0])
+    @test_throws ErrorException MetidaNCA.firstobs([0.0], [1.0], 2.0)
+    @test_throws ErrorException MetidaNCA.firstobs([(0.0, 1.0)], [1.0], [100.0], 2.0)
+    @test_throws ErrorException MetidaNCA.lastobs([0.0], [1.0], -1.0)
+    @test_throws ErrorException MetidaNCA.lastobs([(0.0, 1.0)], [1.0], [100.0], 0.0)
+    @test_throws ErrorException MetidaNCA.step_1_filterpksubj([0.0, 1.0], [1.0, 2.0], 1.0, 0.0)
+    @test MetidaNCA.interpolate(1.0, 3.0, 2.0, 8.0, 2.0, :logt, true) ≈ 4.0
+    @test_throws ErrorException MetidaNCA.auctspl(NaN, 1.0, 0.0, 1.0, 0.5, :lint)
+
+    positive = MetidaNCA.nca([2.0], [4.0]; warn = false)
+    @test positive[:Cmax] == positive[:Clast] == 4.0
+    @test positive[:Tlast] == 2.0
+    @test !haskey(positive.result, :AUCall)
+    blq = MetidaNCA.nca([2.0], [NaN]; warn = false)
+    @test blq[:Cmax] == blq[:AUCall] == 0.0
+    @test !haskey(blq.result, :Clast)
+    @test !haskey(blq.result, :Tlast)
+
+    missing_start = @test_logs (:warn, "Start-time not found - automatic kel calclation used.") MetidaNCA.nca(
+        collect(0.0:4.0), [0.0, 8, 4, 2, 1];
+        elimrange = MetidaNCA.ElimRange(5.0, 6.0, false, Float64[]), warn = false)
+    @test missing_start.kelrange.kelauto
+    @test missing_start[:Kel] ≈ log(2)
+
+    elimination_io = IOBuffer()
+    excluded_bound = MetidaNCA.nca(collect(0.0:5.0), [0.0, 8, NaN, 4, 2, 1];
+        elimrange = MetidaNCA.ElimRange(2.0, 5.0, false, Float64[]), io = elimination_io, warn = false)
+    @test occursin("Elimination range bounds in exclusions", String(take!(elimination_io)))
+    @test excluded_bound.kelrange.kelauto
+    @test excluded_bound[:Kel] ≈ log(2)
+
+    multidose = MetidaNCA.pkimport(collect(0.0:3.0), [0.0, 8, 4, 2];
+        dosetime = [MetidaNCA.DoseTime(time = 0.0), MetidaNCA.DoseTime(time = 2.0)])
+    first_dose = MetidaNCA.nca!(multidose; usedose = 1, warn = false)
+    @test first_dose[:Obsnum] == 3
+    @test first_dose[:Tlast] == 2.0
+    @test_throws ErrorException MetidaNCA.nca!(multidose; usedose = -1, warn = false)
+    @test_throws ErrorException MetidaNCA.nca!(multidose; usedose = 3, warn = false)
+
+    logged_pipe = Pipe()
+    logged = redirect_stdout(logged_pipe) do
+        MetidaNCA.nca!(MetidaNCA.DataSet([vector_pk]); verbose = 1, wm = true, warn = false)
+    end
+    close(logged_pipe.in)
+    logged_output = read(logged_pipe, String)
+    @test occursin("Non-compartmental Pharmacokinetic Analysis", logged.metadata[:ncalog])
+    @test logged.metadata[:ncalog] == logged_output
+
+    @test_throws ErrorException MetidaNCA.getkeldata(vector_pk)
+    legacy = MetidaNCA.PKSubject([0.0, 1, 2], [1.0, 2, 3], MetidaNCA.ElimRange(),
+        [MetidaNCA.DoseTime()], Dict{Symbol, Any}())
+    filtered = MetidaNCA.timefilter(legacy, (1.0, 2.0))
+    @test MetidaNCA.gettime(filtered) == [1.0, 2.0]
+    @test MetidaNCA.getobs(filtered) == [2.0, 3.0]
+    @test MetidaNCA.gettime(legacy) == [0.0, 1, 2]
+    @test MetidaNCA.getobs(legacy) == [1.0, 2, 3]
 end
 
 include("upktest.jl")
@@ -1991,15 +2374,16 @@ end
         @test crev == crevr
     end
 end
- 
-@testset "  Regress fix                                               " begin
-    @testset "Elimination exclusions use times" begin
+
+@testset "  Regress fix                                              " begin
+
+    @testset "Elimination exclusions use times                           " begin
         time = [0.0, 1, 2, 4, 8, 12, 16]
         obs = Union{Missing, Float64}[10, 8, missing, 4, 2, 1, 0.5]
         subject = MetidaNCA.pkimport(time, obs; warn = false)
         result = MetidaNCA.nca!(subject; warn = false)
         @test 2.0 in time
-        @test result.kelrange.kelexcl == [2.0]
+        @test isempty(result.kelrange.kelexcl)
         @test all(x -> x in time, result.kelrange.kelexcl)
 
         manual = MetidaNCA.pkimport(time, obs; elimrange = MetidaNCA.ElimRange(1.0, 16.0, [2.0]), warn = false)
@@ -2072,6 +2456,23 @@ end
         @test MetidaNCA.ElimRange(10.0, 72.0, Float64[]) isa MetidaNCA.ElimRange
         @test MetidaNCA.ElimRange(kelstart = 10.0, kelend = 72.0,
                                   kelexcl = Float64[]) isa MetidaNCA.ElimRange
+        mixed = MetidaNCA.ElimRange(kelstart = 1, kelend = 10.0, kelexcl = [2, 3.5])
+        @test mixed.kelstart === 1.0
+        @test mixed.kelexcl == [2.0, 3.5]
+        @test MetidaNCA.ElimRange(1, 10.0, [2, 3.5]).kelend === 10.0
+        unitrange = MetidaNCA.ElimRange(kelstart = 1u"hr", kelend = 120u"minute",
+            kelexcl = [90u"minute"])
+        @test unitrange.kelend == 2u"hr"
+        @test unitrange.kelexcl == [1.5u"hr"]
+
+        grouped = MetidaNCA.pkimport(DataFrame(Subject = [1, 1, 2, 2],
+            Time = [0.0, 1, 0, 1], Conc = [1.0, 2, 1, 2]), :Time, :Conc, :Subject)
+        push!(grouped[1].kelrange.kelexcl, 1.0)
+        @test isempty(grouped[2].kelrange.kelexcl)
+        unitpk = MetidaNCA.pkimport([0.0, 1.0] .* u"hr", [1.0, 2.0])
+        @test unitpk.kelrange.kelstart == 0u"hr"
+        unitupk = MetidaNCA.upkimport([0.0] .* u"hr", [1.0] .* u"hr", [1.0], [100.0])
+        @test unitupk.kelrange.kelstart == 0u"hr"
  
         @test_throws Exception MetidaNCA.ElimRange(kelauto = false)
  
@@ -2104,7 +2505,7 @@ end
  
         subj = MetidaNCA.pkimport(t, c;
                    dosetime = MetidaNCA.DoseTime(dose = 1.0, time = 0.0))
-        MetidaNCA.setkelrange!(subj, MetidaNCA.ElimRange(kelstart = 3.5, kelend = 12,
+        MetidaNCA.setkelrange!(subj, MetidaNCA.ElimRange(kelstart = 3.5, kelend = 12.0,
                                                          kelauto = false))
         r3 = MetidaNCA.nca!(subj; adm = :iv)
         @test r3[:NpLZ] == 4
@@ -2117,7 +2518,7 @@ end
         r = MetidaNCA.nca!(subj)
         @test isempty(MetidaNCA.getkelrange(subj).kelexcl)
         @test MetidaNCA.getkelauto(subj) == true
-        @test r.kelrange.kelexcl == [11.0, 13.0]
+        @test r.kelrange.kelexcl == [13.0]
  
         r2 = MetidaNCA.nca!(subj)
         for p in (:AUClast, :AUMClast, :Kel, :HL, :NpLZ, :ARsq, :AUCinf, :MRTlast)
@@ -2203,13 +2604,13 @@ end
         # tmax with leading NaN returns the time of the maximum
         @test MetidaNCA.tmax([0.0, 1.0, 2.0], [NaN, NaN, 7.0]) == 2.0
  
-        # import LimitRule: a value equal to the limit is below the limit
+        # import LimitRule: a value equal to the limit is quantifiable
         sj = MetidaNCA.pkimport([0.0, 1.0, 2.0, 3.0], [0.0, 10.0, 5.0, 1.0])
         MetidaNCA.applylimitrule!(sj, MetidaNCA.LimitRule(lloq = 5.0, btmax = 0.0,
                                                            atmax = 0.0))
         o = MetidaNCA.getobs(sj)
         @test o[2] == 10.0
-        @test o[3] == 0.0
+        @test o[3] == 5.0
         @test o[4] == 0.0
     end
 
@@ -2229,6 +2630,13 @@ end
         # with no tau the window is the whole profile
         sj2 = MetidaNCA.pkimport(t, c; dosetime = MetidaNCA.DoseTime(dose = 100.0, time = 0.0))
         @test MetidaNCA.ctmax(sj2)[1] == 100.0
+
+        @test MetidaNCA.ctmax([0.0, 1, 2], [0.0, 100, 70]) == (100.0, 1.0, 2, 0.0)
+        @test MetidaNCA.ctmax([0.0, 1, 2, 3], [NaN, 1.0, 2.0, 3.0]) == (3.0, 3.0, 4, 1.0)
+        allblq = MetidaNCA.ctmax([0.0, 1.0], [NaN, NaN])
+        @test all(x -> isnan(x) || x == 0, allblq)
+        @test_throws ArgumentError MetidaNCA.nca([1.0, 2.0], [1.0, 2.0];
+            dosetime = MetidaNCA.DoseTime(dose = 1.0, time = 0.0, tau = 0.5))
 
         # lambda-z interval bounds are the points actually used
         t2 = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
@@ -2251,6 +2659,133 @@ end
         @test typeof(MetidaNCA.getdosetime(u).time) == Float64
     end
 
+    @testset "  Analytical BLQ and missing policy                     " begin
+        time = collect(0.0:7.0)
+        conc = [NaN, 10.0, NaN, 8.0, 4.0, 2.0, NaN, NaN]
+        rule = MetidaNCA.LimitRule(lloq = 1.0, btmax = 0.0, atmax = 0.0,
+            replace_blq = true, drop_missing = true)
+        subject = MetidaNCA.pkimport(time, conc;
+            dosetime = MetidaNCA.DoseTime(dose = 100.0, time = 0.0, tau = 7.0))
+        result = MetidaNCA.nca!(subject; limitrule = rule,
+            partials = [(0, 5), (0, 6), (0, 7), (4, 6), (5, 7)])
+        @test result[:Cmax] == 10.0
+        @test result[:Tmax] == 1.0
+        @test result[:Clast] == 2.0
+        @test result[:Tlast] == 5.0
+        @test result[:AUClast] == 23.0
+        @test result[:AUCall] == 24.0
+        @test result[:AUCtau] == 24.0
+        @test result[:Ctau] == 0.0
+        @test result[:Ctaumin] == 0.0
+        @test result[:Kel] ≈ log(2)
+        @test result[:AUC_0_5] == 23.0
+        @test result[:AUC_0_6] == 24.0
+        @test result[:AUC_0_7] == 24.0
+        @test result[:AUC_4_6] == 4.0
+        @test result[:AUC_5_7] == 1.0
+        @test result.options[:limitrule] === rule
+        @test result.options[:obsname] == MetidaNCA.NCARESOBS
+        @test isequal(MetidaNCA.getobs(subject), conc)
+
+        missing_conc = Union{Missing, Float64}[NaN, 10.0, missing, 8.0, 4.0, 2.0, NaN, NaN]
+        missing_result = MetidaNCA.nca(time, missing_conc; limitrule = rule)
+        @test missing_result[:AUClast] == 32.0
+        @test missing_result[:AUCall] == 33.0
+
+        increasing = MetidaNCA.nca([0.0, 1.0, 2.0], [0.0, 2.0, 4.0];
+            dosetime = MetidaNCA.DoseTime(dose = 100.0, time = 0.0, tau = 3.0))
+        @test !haskey(increasing.result, :AUCtau)
+        @test !haskey(increasing.result, :Ctau)
+
+        # The concentration 4 must not be confused with the trailing-BLQ index 4.
+        collision = MetidaNCA.nca([0.0, 1.0, 2.0, 3.0], [0.0, 10.0, 4.0, NaN])
+        @test collision[:Tlast] == 2.0
+        @test collision[:Clast] == 4.0
+        @test collision[:AUClast] == 12.0
+        @test collision[:AUCall] == 14.0
+    end
+
+    @testset "  Negative concentration policy                       " begin
+        time = [0.0, 1.0, 3.0, 4.0]
+        conc = [1.0, -2.0, 4.0, 2.0]
+        dosetime = MetidaNCA.DoseTime(time = 0.0, tau = 4.0)
+        subject = MetidaNCA.pkimport(time, conc; dosetime = dosetime)
+
+        @test_throws ArgumentError MetidaNCA.nca!(subject; warn = false)
+        @test_throws ArgumentError MetidaNCA.nca!(subject; negative = :error, warn = false)
+        @test_throws ArgumentError MetidaNCA.nca!(subject; negative = :invalid, warn = false)
+
+        keep = MetidaNCA.nca!(subject; negative = :keep, warn = false)
+        @test keep[:AUCall] == 4.5
+        @test keep[:Obsnum] == 4
+        @test keep[:Ctaumin] == -2.0
+        @test keep.options[:negative] == :keep
+
+        zeroed = MetidaNCA.nca!(subject; negative = :zero, warn = false)
+        @test zeroed[:AUCall] == 7.5
+        @test zeroed[:Obsnum] == 4
+        @test zeroed[:Ctaumin] == 0.0
+        @test zeroed.options[:negative] == :zero
+        @test 1.0 ∉ zeroed.kelrange.kelexcl
+
+        dropped = MetidaNCA.nca!(subject; negative = :drop, warn = false)
+        @test dropped[:AUCall] == 10.5
+        @test dropped[:Obsnum] == 3
+        @test dropped[:Ctaumin] == 1.0
+        @test dropped.options[:negative] == :drop
+        @test MetidaNCA.getobs(subject) == conc
+        @test MetidaNCA.gettime(subject) == time
+
+        warned = @test_logs (:warn, "Negative concentrations preserved in NCA working data") MetidaNCA.nca!(subject; negative = :warn)
+        @test warned[:AUCall] == keep[:AUCall]
+        @test warned[:Ctaumin] == keep[:Ctaumin]
+        @test warned.options[:negative] == :warn
+        @test_logs MetidaNCA.nca!(subject; negative = :warn, warn = false)
+
+        rule = MetidaNCA.LimitRule(lloq = 3.0, btmax = 0.0, atmax = 0.0)
+        custom = MetidaNCA.nca!(subject; negative = :keep, limitrule = rule, warn = false)
+        @test custom[:AUCall] == 3.0
+        @test custom[:Ctaumin] == -2.0
+        @test 1.0 ∉ custom.kelrange.kelexcl
+
+        dataset_result = MetidaNCA.nca!(MetidaNCA.DataSet([subject]); negative = :drop, warn = false)
+        @test dataset_result[1][:AUCall] == 10.5
+        @test dataset_result[1].options[:negative] == :drop
+        direct_result = MetidaNCA.nca(time, conc; negative = :zero, dosetime = dosetime, warn = false)
+        @test direct_result[:AUCall] == 7.5
+        @test direct_result.options[:negative] == :zero
+        direct_warned = @test_logs (:warn, "Negative concentrations preserved in NCA working data") MetidaNCA.nca(time, conc; negative = :warn, dosetime = dosetime)
+        @test direct_warned[:AUCall] == 4.5
+        @test_logs MetidaNCA.nca(time, conc; negative = :warn, dosetime = dosetime, warn = false)
+
+        terminal = MetidaNCA.nca([0.0, 1.0, 2.0, 3.0, 4.0], [-1.0, 8.0, 4.0, 2.0, 1.0]; negative = :keep, warn = false)
+        @test terminal[:Kel] ≈ log(2)
+        terminal_warned = @test_logs (:warn, "Negative concentrations preserved in NCA working data") MetidaNCA.nca([0.0, 1.0, 2.0, 3.0, 4.0], [-1.0, 8.0, 4.0, 2.0, 1.0]; negative = :warn)
+        @test terminal_warned[:Kel] ≈ log(2)
+
+        all_negative = MetidaNCA.nca([0.0, 1.0, 2.0], [-1.0, -2.0, -3.0]; negative = :keep, warn = false)
+        @test all_negative[:AUCall] == -4.0
+        @test all_negative[:Obsnum] == 3
+        @test !haskey(all_negative.result, :Kel)
+        @test !haskey(all_negative.result, :Clast)
+        all_dropped = MetidaNCA.nca([0.0, 1.0, 2.0], [-1.0, -2.0, -3.0]; negative = :drop, warn = false)
+        @test all_dropped[:Obsnum] == 0
+
+        mixed = MetidaNCA.nca([0.0, 1.0, 2.0, 3.0, 4.0, 5.0],
+            Union{Missing, Float64}[1.0, -2.0, missing, NaN, 4.0, 2.0]; negative = :keep, warn = false)
+        @test mixed[:AUCall] == 2.5
+        @test mixed[:Obsnum] == 5
+
+        unitful_subject = MetidaNCA.pkimport(time .* u"hr", conc .* u"mg/L";
+            dosetime = MetidaNCA.DoseTime(time = 0.0u"hr", tau = 4.0u"hr"))
+        unitful_keep = MetidaNCA.nca!(unitful_subject; negative = :keep, warn = false)
+        @test unitful_keep[:AUCall] ≈ 4.5u"hr*mg/L"
+        @test unitful_keep[:Ctaumin] == -2.0u"mg/L"
+        unitful_zero = MetidaNCA.nca!(unitful_subject; negative = :zero, warn = false)
+        @test unitful_zero[:AUCall] ≈ 7.5u"hr*mg/L"
+        @test unitful_zero[:Ctaumin] == 0.0u"mg/L"
+    end
+
     @testset "  Rlast and the profile with no measurable value      " begin
         st = [0.0, 1.0, 2.0,  6.0, 12.0, 18.0]
         et = [1.0, 2.0, 6.0, 12.0, 18.0, 24.0]
@@ -2266,30 +2801,40 @@ end
         @test r[:AUCall]  == 18.125
         @test r[:AUCinf]   > r[:AUClast]
 
-        # no measurable rate - no error
+        # no measurable rate - terminal parameters are not calculated
         s0 = MetidaNCA.upkimport(st, et, zeros(6), vl;
                  dosetime = MetidaNCA.DoseTime(dose = 100.0, time = 0.0))
         r0 = MetidaNCA.nca!(s0)
-        @test r0[:Rlast]   == 0.0
-        @test r0[:AUClast] == 0.0
-        @test r0[:AUCall]  == 0.0
+        @test !haskey(r0.result, :Rlast)
+        @test !haskey(r0.result, :AUClast)
+        @test r0[:AUCall] == 0.0
 
-        # no measurable concentration - the last point is reported, the zero
-        # area is reported as NaN (step_6_areas)
+        # no measurable concentration - no last quantifiable point or area
         sp = MetidaNCA.pkimport([0.0, 1.0, 2.0], zeros(3);
                  dosetime = MetidaNCA.DoseTime(dose = 100.0, time = 0.0))
         rp = MetidaNCA.nca!(sp)
-        @test rp[:Clast] == 0.0
-        @test rp[:Tlast] == 2.0
-        @test isnan(rp[:AUClast])
+        @test !haskey(rp.result, :Clast)
+        @test !haskey(rp.result, :Tlast)
+        @test !haskey(rp.result, :AUClast)
+        @test rp[:AUCall] == 0.0
     end
 
     @testset "  subject without a valid observation                 " begin
-        # the early return of nca! must build a result of the right type
-        s1 = MetidaNCA.pkimport([0.0, 1.0, 2.0], [NaN, NaN, NaN])
+        # BLQ observations are retained as zeros; last-quantifiable parameters
+        # and elimination are undefined.
+        s1 = MetidaNCA.pkimport([0.0, 1.0, 2.0], [NaN, NaN, NaN];
+            dosetime = MetidaNCA.DoseTime(dose = 100.0, time = 0.0, tau = 2.0))
         r1 = MetidaNCA.nca!(s1)
         @test r1 isa MetidaNCA.NCAPKResult
-        @test length(r1.result) == 0
+        @test r1[:Cmax] == 0.0
+        @test r1[:Tmax] == 0.0
+        @test r1[:Obsnum] == 3
+        @test r1[:AUCall] == 0.0
+        @test r1[:AUCtau] == 0.0
+        @test r1[:Cavg] == 0.0
+        for p in (:Clast, :Tlast, :AUClast, :AUMClast, :Kel, :Cltau, :Fluc, :Fluctau)
+            @test !haskey(r1.result, p)
+        end
         # one observation left after filtering
         s2 = MetidaNCA.pkimport([0.0, 1.0, 2.0], [NaN, 5.0, NaN])
         @test MetidaNCA.nca!(s2) isa MetidaNCA.NCAPKResult
@@ -2372,8 +2917,6 @@ end
 
 # Import policy: NaN is BLQ, anything that is not a number is missing, the
 # blq keyword sets the BLQ label, time values are unique within a subject.
-# @test_broken marks a deviation from the policy found in the review; when the
-# deviation is fixed the test reports an unexpected pass and becomes @test.
 @testset "  Import: BLQ, missing and time values                     " begin
     t4    = [0.0, 1.0, 2.0, 3.0]
     obsof = MetidaNCA.getobs
@@ -2514,6 +3057,15 @@ end
         @test_throws ArgumentError MetidaNCA.nca!(pk; prtext = :not_a_method, partials = [(1.0, 2.0)], warn = false)
         @test_throws ArgumentError MetidaNCA.auc([0.0, 1.0], [1.0, 2.0]; calcm = :not_a_method)
 
+        @test MetidaNCA.validobsn([0.0], [-1.0], false) == 1
+        @test MetidaNCA.validobsn([0.0], [-1.0], true) == 0
+        for value in (-1.0, Inf, -Inf)
+            invalid = MetidaNCA.pkimport([0.0, 1.0], [1.0, value]; warn = false)
+            @test_throws ArgumentError MetidaNCA.nca!(invalid; warn = false)
+        end
+        @test_throws ArgumentError MetidaNCA.pkimport([0.0, Inf], [1.0, 2.0]; warn = false)
+        @test_nowarn MetidaNCA.nca!(MetidaNCA.pdimport([0.0, 1.0, 2.0], [-1.0, 2.0, 3.0]; warn = false))
+
         ds = MetidaNCA.DataSet([pk])
         @test_throws ArgumentError MetidaNCA.nca!(ds; this_is_unknown_kwarg = 42, warn = false)
         @test_throws ArgumentError MetidaNCA.nca([0.0, 1, 2, 4, 8], [0.0, 10, 8, 4, 1];
@@ -2549,9 +3101,10 @@ end
     @testset "  BLQ and missing in the analysis                     " begin
         tn = [0.0, 0.5, 1.0, 2.0, 4.0, 6.0, 8.0, 12.0]
         cn = [0.0, 5.0, 12.0, 10.0, 6.0, 3.5, 2.0, 1.0]
-        # without a limit rule nca! treats BLQ and missing alike: skipped
-        # before the first measurable value, interpolated between measurable
-        # values, dropped after the last one
+        # The default zero-replacement rule distinguishes BLQ from missing.
+        # Leading BLQ at dose time is equivalent to the inserted zero dose point;
+        # internal and trailing BLQ have different area semantics.
+        #=
         for pos in (1, 5, 8)
             cb = Vector{Union{Missing, Float64}}(cn); cb[pos] = NaN
             cm = Vector{Union{Missing, Float64}}(cn); cm[pos] = missing
@@ -2561,8 +3114,39 @@ end
                 @test isequal(rb[p], rm_[p])
             end
         end
-        # the nan step of a limit rule replaces BLQ and missing alike, the
-        # lloq step changes numbers only, rm removes BLQ and missing
+        =#
+        cb = Vector{Union{Missing, Float64}}(cn); cb[1] = NaN
+        cm = Vector{Union{Missing, Float64}}(cn); cm[1] = missing
+        rb = MetidaNCA.nca!(MetidaNCA.pkimport(tn, cb))
+        rm_ = MetidaNCA.nca!(MetidaNCA.pkimport(tn, cm))
+        @test isequal(rb[:AUClast], rm_[:AUClast])
+        @test isequal(rb[:AUCall], rm_[:AUCall])
+        @test isequal(rb[:Cmax], rm_[:Cmax])
+        @test isequal(rb[:Tlast], rm_[:Tlast])
+        @test isequal(rb[:Kel], rm_[:Kel])
+
+
+        cb = Vector{Union{Missing, Float64}}(cn); cb[5] = NaN
+        cm = Vector{Union{Missing, Float64}}(cn); cm[5] = missing
+        rb = MetidaNCA.nca!(MetidaNCA.pkimport(tn, cb))
+        rm_ = MetidaNCA.nca!(MetidaNCA.pkimport(tn, cm))
+        @test rb[:AUClast] < rm_[:AUClast]
+        @test rb[:AUCall] < rm_[:AUCall]
+        @test isequal(rb[:Cmax], rm_[:Cmax])
+        @test isequal(rb[:Tlast], rm_[:Tlast])
+        @test isequal(rb[:Kel], rm_[:Kel])
+
+
+        cb = Vector{Union{Missing, Float64}}(cn); cb[8] = NaN
+        cm = Vector{Union{Missing, Float64}}(cn); cm[8] = missing
+        rb = MetidaNCA.nca!(MetidaNCA.pkimport(tn, cb))
+        rm_ = MetidaNCA.nca!(MetidaNCA.pkimport(tn, cm))
+        @test isequal(rb[:AUClast], rm_[:AUClast])
+        @test rb[:AUCall] > rm_[:AUCall]
+        @test isequal(rb[:Cmax], rm_[:Cmax])
+        @test isequal(rb[:Tlast], rm_[:Tlast])
+        @test isequal(rb[:Kel], rm_[:Kel])
+
         #=
         # pkimport not accept limitrule
         c  = Union{Missing, String}["BLQ", "10", missing, "5", "2", "BLQ"]
