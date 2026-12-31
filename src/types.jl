@@ -428,7 +428,9 @@ end
 #
 function getobs(subj::T, obs::Symbol = NCARESOBS) where T <: PKSubject
     o = getfield(subj, :obs)
-    if length(o) > 1 && obs == NCARESOBS 
+    if o isa AbstractVector
+        return o
+    elseif length(o) > 1 && obs == NCARESOBS 
         error("Multiple observation used. No name provided.")
     elseif length(o) == 1 && obs == NCARESOBS 
         return first(o)

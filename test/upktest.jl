@@ -235,3 +235,41 @@ end
     @test MetidaNCA.lastobs([(0.0, 1.0), (1.0, 2.0), (2.0, 4.0)],
         [10.0, 8.0, 4.0], [100.0, 100.0, 100.0], 2.0) == 2
 end
+
+@testset "UPK coverage: doses, NaN filtering and rate helpers" begin
+    subject = MetidaNCA.upkimport([0.0, 1], [1.0, 2], [10.0, 5], [100.0, 100])
+    dose = MetidaNCA.DoseTime(dose = 100, time = 0.0)
+    @test MetidaNCA.setdosetime!(subject, dose) === subject
+    @test MetidaNCA.getdosetime(subject) == dose
+    doses = [dose, MetidaNCA.DoseTime(dose = 200, time = 2.0)]
+    @test MetidaNCA.setdosetime!(subject, view(doses, :)) === subject
+    @test MetidaNCA.getdosetime(subject) == doses
+    @test MetidaNCA.getdosetime(subject) isa Vector{MetidaNCA.DoseTime}
+
+    nan_subject = MetidaNCA.upkimport([0.0, 1, 2], [1.0, 2, 3],
+        [10.0, NaN, 5], [100.0, 100, 50])
+    filtered = MetidaNCA.nca!(nan_subject;
+        limitrule = MetidaNCA.LimitRule(replace_blq = false), warn = false)
+    @test filtered[:AR] == 1250.0
+    @test filtered[:Vol] == 150.0
+    @test filtered[:AUCall] == 1500.0
+    @test length(nan_subject) == 3
+    @test nan_subject.vol == [100.0, 100, 50]
+
+    multidose = MetidaNCA.upkimport([0.0, 1, 2], [1.0, 2, 3],
+        [10.0, 5, 2], [100.0, 100, 50])
+    MetidaNCA.setdosetime!(multidose, doses)
+    first_dose = MetidaNCA.nca!(multidose; usedose = 1, warn = false)
+    @test first_dose[:AR] == 1600.0
+    @test first_dose[:Vol] == 250.0
+    @test first_dose[:Prec] == 1600.0
+    @test_throws ErrorException MetidaNCA.nca!(multidose; usedose = -1, warn = false)
+    @test_throws ErrorException MetidaNCA.nca!(multidose; usedose = 3, warn = false)
+    @test MetidaNCA.midtime(multidose) == [0.5, 1.5, 2.5]
+    @test MetidaNCA.excretionrate(multidose) == [1000.0, 500.0, 100.0]
+
+    unitful_subject = @test_logs (:warn, "Type of dose time can be wrong... try to fix it") MetidaNCA.upkimport(
+        [0.0, 1] .* u"hr", [1.0, 2] .* u"hr", [10.0, 5], [100.0, 100];
+        dosetime = MetidaNCA.DoseTime(time = 0.0))
+    @test MetidaNCA.getdosetime(unitful_subject).time == 0.0u"hr"
+end

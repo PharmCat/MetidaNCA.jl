@@ -1,8 +1,11 @@
 # [Parameter list](@id parameter_list)
 
-!!! info "Missing and BLQ values"
+!!! info "Calculation policies"
     The [missing and BLQ policy](@ref blq_policy) defines how these values affect
-    the parameters below and documents partial-AUC extrapolation policies.
+    the parameters below. See also the policies for
+    [negative concentrations](@ref negative_policy),
+    [extrapolation](@ref extrapolation_policy), and
+    [terminal BLQ values](@ref terminal_blq_policy).
 
 ## Basic parameters
 
@@ -367,9 +370,9 @@ Swing_{\tau} = (C_{max} - C_{\tau}) / C_{\tau}
 
 Partial AUC between two arbitrary times `t1` and `t2` can be requested with
 `partials = [(t1, t2)]` in `nca!`. The result is stored as `AUC_<t1>_<t2>`.
-The [BLQ policy](@ref blq_policy) defines interpolation across missing samples,
-trailing-BLQ windows, and the boundaries used for extrapolation. Points outside
-the measured profile are handled according to `prtext`:
+The [BLQ policy](@ref blq_policy) defines interpolation across missing samples
+and trailing-BLQ windows. Points outside the measured profile are handled
+according to `prtext`:
 
 - `:err` — an error is raised if the requested end time exceeds the last observation;
 - `:nan` — the affected partial AUC is `NaN`;
@@ -385,8 +388,9 @@ zero from the first terminal BLQ (`Tzero`), and
 `:keep` preserves the earlier behavior of extrapolating from the last working
 observation. `:extr` and `:pred` return `NaN` without terminal regression;
 `:zero` with a terminal BLQ run does not require `Kel`. See the
-[extrapolation policy](@ref blq_policy) for boundary rules and analytical
-examples. The selected `partials`, `prtext`, and `blqextr` are recorded in
+[extrapolation policy](@ref extrapolation_policy) for boundary rules and analytical
+examples and the [terminal-BLQ policy](@ref terminal_blq_policy) for `blqextr`.
+The selected `partials`, `prtext`, and `blqextr` are recorded in
 `result.options`.
 
 ## Urinary excretion (UPK) parameters
@@ -535,10 +539,8 @@ Intervals to Sparse Sampling*, DOI 10.1023/A:1016255124336.
 
 ## References
 
-- Gabrielsson J, Weiner D. Non-compartmental analysis (2012), PMID 23007438,
-  DOI 10.1007/978-1-62703-050-2_16.
-- Certara Phoenix NCA computation rules —
-  <https://onlinehelp.certara.com/phoenix/8.2/topics/ncacomprules.htm>.
+- [Gabrielsson J, Weiner D. Non-compartmental analysis (2012)](https://pubmed.ncbi.nlm.nih.gov/23007438/),
+  PMID 23007438, DOI 10.1007/978-1-62703-050-2_16.
 - MonolixSuite PKanalix parameters —
   <https://monolixsuite.slp-software.com/pkanalix/2024R1/parameters>.
 - Bailer AJ (1988), DOI 10.1007/BF01062139; Nedelman JR et al., DOI

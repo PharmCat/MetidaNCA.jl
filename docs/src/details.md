@@ -120,7 +120,7 @@ See also: [`setdosetime!`](@ref).
 
 ### Step 1
 
-Filter values outside the selected dose interval and remove missing observations. Apply the `negative` policy before BLQ replacement: by default a negative PK concentration raises `ArgumentError`; `:keep`, `:zero`, `:drop`, and `:warn` provide the alternatives described in the [missing and BLQ policy](@ref blq_policy). Infinite concentrations and non-finite times raise `ArgumentError` under every mode.
+Filter values outside the selected dose interval and remove missing observations. Apply the `negative` policy before BLQ replacement: by default a negative PK concentration raises `ArgumentError`; `:keep`, `:zero`, `:drop`, and `:warn` provide the alternatives described in the [negative-concentration policy](@ref negative_policy). Infinite concentrations and non-finite times raise `ArgumentError` under every mode.
 If TAU is set, calculate the observation window for AUCtau; a non-overlapping tau interval raises `ArgumentError`.
 
 !!! note

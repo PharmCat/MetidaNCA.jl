@@ -1,7 +1,10 @@
 # API
 
-For the handling of missing and BLQ concentrations, see the
-[missing and BLQ policy](@ref blq_policy) and the
+Calculation policies are documented separately for
+[missing and BLQ concentrations](@ref blq_policy),
+[negative concentrations](@ref negative_policy),
+[extrapolation beyond observations](@ref extrapolation_policy), and
+[terminal BLQ values](@ref terminal_blq_policy). See also the
 [filtering description](@ref current_blq_analysis).
 
 ## Main

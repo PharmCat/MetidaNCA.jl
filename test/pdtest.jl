@@ -175,3 +175,25 @@ end
     MetidaNCA.setdosetime!(before, MetidaNCA.DoseTime(dose = 1, time = 0, tau = 2))
     @test_throws ArgumentError MetidaNCA.nca!(before; warn = false)
 end
+
+@testset "PD coverage: constructors, NaN and terminal tau" begin
+    convenience = MetidaNCA.PDSubject([0.0, 1], [1.0, 2], 0.0, 0.0, Dict{Symbol, Any}())
+    @test MetidaNCA.getdosetime(convenience) == MetidaNCA.DoseTime()
+    @test MetidaNCA.getobs(convenience) == [1.0, 2.0]
+
+    nan_result = MetidaNCA.nca([0.0, 1, 2], [1.0, NaN, 3.0]; type = :pd, warn = false)
+    @test nan_result[:Obsnum] == 2
+    @test nan_result[:AUCABL] == 4.0
+    @test nan_result[:TABL] == 2.0
+
+    single = MetidaNCA.nca([0.0], [2.0]; type = :pd, warn = false)
+    @test single isa MetidaNCA.NCAPDResult
+    @test isempty(single.result)
+
+    terminal_tau = MetidaNCA.nca([0.0, 1], [1.0, 2.0]; type = :pd,
+        dosetime = MetidaNCA.DoseTime(dose = 1, time = 0, tau = 3), warn = false)
+    @test terminal_tau[:AUCABLtau] == 3.5
+    @test terminal_tau[:AUCBBLtau] == 0.0
+    @test terminal_tau[:TABLtau] == 3.0
+    @test terminal_tau[:TBBLtau] == 0.0
+end

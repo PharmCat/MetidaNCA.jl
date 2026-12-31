@@ -16,7 +16,12 @@ makedocs(
             "Home" => "index.md",
             "Examples" => "examples.md",
             "Details" => "details.md",
-            "Missing and BLQ" => "blq.md",
+            "Policies" => [
+                "Missing and BLQ" => "blq.md",
+                "Negative concentrations" => "negative.md",
+                "Extrapolation" => "extrapolation.md",
+                "Terminal BLQ" => "terminal_blq.md",
+                ],
             "Parameter list" => "parameters.md",
             "API" => "api.md"
             ],

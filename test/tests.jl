@@ -1939,6 +1939,227 @@ end
     @test_throws ErrorException MetidaNCA.auc_sparse([2,1], [1,2])
 end
 
+@testset "Coverage: display and plotting branches" begin
+    pk = MetidaNCA.pkimport(collect(0.0:4.0), [0.0, 8, 4, 2, 1]; id = Dict(:group => 1))
+    result = MetidaNCA.nca!(pk; warn = false)
+    legacy = MetidaNCA.PKSubject([0.0, 1, 2], [1.0, 2, 3], MetidaNCA.ElimRange(),
+        [MetidaNCA.DoseTime()], Dict{Symbol, Any}())
+    legacy_output = sprint(show, legacy)
+    @test occursin("Pharmacokinetic subject", legacy_output)
+    @test occursin("Observations", legacy_output)
+    @test Base.invokelatest(MetidaNCA.subject_type_str, typeof(legacy)) == "Pharmacokinetics subject"
+
+    upk = MetidaNCA.upkimport([0.0, 1], [1.0, 2], [10.0, 5], [100.0, 100])
+    pd = MetidaNCA.pdimport([0.0, 1], [1.0, 2])
+    @test Base.invokelatest(MetidaNCA.subject_type_str, typeof(upk)) == "Pharmacokinetics subject (urine)"
+    @test Base.invokelatest(MetidaNCA.subject_type_str, typeof(pd)) == "Pharmacodynamics subject"
+    @test occursin("subjects omitted", sprint(show, MetidaNCA.DataSet(fill(legacy, 21))))
+    anonymous_result = MetidaNCA.nca!(MetidaNCA.pkimport(collect(0.0:4.0), [0.0, 8, 4, 2, 1]); warn = false)
+    @test occursin("subjects omitted", sprint(show, MetidaNCA.DataSet(fill(anonymous_result, 21))))
+
+    multi = MetidaNCA.PKSubject(collect(0.0:4.0),
+        (a = [0.0, 8, 4, 2, 1], b = [0.0, 16, 8, 4, 2]), MetidaNCA.ElimRange(),
+        [MetidaNCA.DoseTime()], Dict{Symbol, Any}())
+    named_result = MetidaNCA.nca!(multi, :a; warn = false)
+    @test occursin("NCA obs: a", sprint(show, named_result))
+
+    @test MetidaNCA.plotstyle(nothing) == MetidaNCA.PKPLOTSTYLE[1]
+    @test MetidaNCA.plotstyle(1901) == (:auto, :auto, :auto, :auto)
+    @test MetidaNCA.plotlabel(Dict(:a => 1), Dict(:a => "A")) == "A = 1; "
+    stepped = MetidaNCA.pkplot(pk; yticksn = 0:2:8, xticksn = 0:1:4)
+    @test stepped isa Plots.Plot
+    all_ticks = MetidaNCA.pkplot(pk; yticksn = :all, xticksn = :all)
+    @test all_ticks isa Plots.Plot
+
+    @test MetidaNCA.maxconc(upk) == 1000.0
+    @test MetidaNCA.minconc(upk) == 500.0
+    @test MetidaNCA.minconc(upk, true) == 500.0
+    @test MetidaNCA.plottime(upk) == [0.5, 1.5]
+    @test MetidaNCA.plotobs(upk) == [1000.0, 500.0]
+    @test MetidaNCA.plotylabel(upk) == "Excretion rate"
+    @test MetidaNCA.pkplot(upk) isa Plots.Plot
+
+    excluded = MetidaNCA.pkimport(collect(0.0:4.0), [0.0, 8, 4, 2, 1];
+        elimrange = MetidaNCA.ElimRange(1.0, 4.0, false, [2.0]))
+    excluded_result = MetidaNCA.nca!(excluded; warn = false)
+    @test MetidaNCA.pkplot(excluded_result; elim = true, ls = true) isa Plots.Plot
+
+    grouped = MetidaNCA.DataSet([pk, MetidaNCA.pkimport(collect(0.0:4.0), [0.0, 16, 8, 4, 2]; id = Dict(:group => 1))])
+    common_scale = MetidaNCA.pkplot(grouped; typesort = :group,
+        pagesort = MetidaNCA.NoPageSort(), yscale = :log10)
+    @test common_scale isa Plots.Plot
+    without_legend = MetidaNCA.pkplot(grouped; legend = false, onlyplots = true)
+    @test length(without_legend) == 2
+    filtered = MetidaNCA.pkplot(grouped; pagesort = MetidaNCA.NoPageSort(), filter = Dict(:group => 1))
+    @test filtered isa Plots.Plot
+    @test_logs (:info, "'elim' keyword ignored...") MetidaNCA.pkplot(MetidaNCA.DataSet([result]); pagesort = :group, elim = true)
+    @test MetidaNCA.pkplot(MetidaNCA.DataSet([result]); elim = true, ls = true) isa MetidaNCA.DataSet
+
+    recipe_attributes = Dict{Symbol, Any}(:lcd => 0:2:8, :tcd => 0:1:4)
+    recipe = Base.invokelatest(MetidaNCA.RecipesBase.apply_recipe, recipe_attributes,
+        MetidaNCA.Subjectplot(([0.0, 1], [1.0, 2])))
+    @test !isempty(recipe)
+    for recipe_type in (MetidaNCA.PKElimpPlot, MetidaNCA.PKElimpDropPoints, MetidaNCA.PKElimpPoints)
+        recipe = Base.invokelatest(MetidaNCA.RecipesBase.apply_recipe, Dict{Symbol, Any}(),
+            recipe_type(([0.0, 1], [1.0, 2])))
+        @test !isempty(recipe)
+    end
+
+    plotset = MetidaNCA.pkplot(MetidaNCA.DataSet([pk]))
+    wrapped = plotset[1]
+    @test sprint(show, wrapped) isa String
+    @test occursin("DataSet: PKPlot", sprint(show, MetidaNCA.DataSet(fill(wrapped, 21))))
+    anonymous_plot = MetidaNCA.pkplot(MetidaNCA.DataSet([MetidaNCA.pkimport(collect(0.0:4.0), [0.0, 8, 4, 2, 1])]))
+    @test occursin("Subject 1 plot: -", sprint(show, anonymous_plot))
+    @test isnothing(MetidaNCA.mergeplots!(MetidaNCA.DataSet(MetidaNCA.PKPlot[])))
+    @test MetidaNCA.mergeplots!(plotset) === wrapped
+    display_output = IOBuffer()
+    text_display = Base.TextDisplay(display_output)
+    pushdisplay(text_display)
+    try
+        display(wrapped)
+        display(MIME("text/plain"), wrapped)
+        display(text_display, "text/plain", wrapped)
+    finally
+        popdisplay(text_display)
+    end
+    @test !isempty(String(take!(display_output)))
+
+    mktempdir() do dir
+        existing = joinpath(dir, "existing")
+        write(existing, "occupied")
+        @test_throws ErrorException MetidaNCA.pkplot(MetidaNCA.DataSet([pk]); savepath = existing)
+        pair_dir = joinpath(dir, "pair")
+        MetidaNCA.pkplot(MetidaNCA.DataSet([pk]); savepath = pair_dir)
+        @test isfile(joinpath(pair_dir, "plot_1.png"))
+        single_dir = joinpath(dir, "single")
+        MetidaNCA.pkplot(MetidaNCA.DataSet([pk]); pagesort = MetidaNCA.NoPageSort(),
+            savepath = single_dir, namepref = "profile")
+        @test isfile(joinpath(single_dir, "profile_1.png"))
+    end
+
+    child_code = """
+    using MetidaNCA
+    mktempdir() do dir
+        path = joinpath(dir, "plots")
+        MetidaNCA.pkplot(MetidaNCA.DataSet(MetidaNCA.PKSubject[]); savepath = path)
+        @assert !ispath(path)
+    end
+    """
+    child_args = collect(Base.julia_cmd().exec)
+    if Base.JLOptions().code_coverage != 0
+        push!(child_args, "--code-coverage=all")
+    end
+    append!(child_args, ["-e", child_code])
+    child_output = IOBuffer()
+    child_error = IOBuffer()
+    child_command = pipeline(Cmd(child_args), stdout = child_output, stderr = child_error)
+    @test success(child_command)
+    @test occursin("savefig not defined", String(take!(child_error)))
+end
+
+@testset "Coverage: PK constructors and computational branches" begin
+    table = (
+        time = [0.0, 1, 2, 0, 1, 2],
+        conc = [0.0, 4, 2, 0, 8, 4],
+        subject = [1, 1, 1, 2, 2, 2],
+    )
+    range = MetidaNCA.ElimRange(0.0, 2.0, false, Float64[])
+    imported = MetidaNCA.pkimport(table, :time, "conc", "subject"; elimrange = range)
+    @test imported[1].kelrange.kelstart == imported[2].kelrange.kelstart == 0.0
+    @test imported[1].kelrange !== imported[2].kelrange
+    imported[1].kelrange.kelstart = 0.5
+    @test imported[2].kelrange.kelstart == range.kelstart == 0.0
+
+    doses = [MetidaNCA.DoseTime(time = 2.0), MetidaNCA.DoseTime(time = 1.0)]
+    vector_pk = @test_logs (:warn, "DoseTime sorted...") MetidaNCA.pkimport([0.0, 1, 2], [0.0, 4, 2]; dosetime = doses)
+    @test getproperty.(MetidaNCA.getdosetime(vector_pk), :time) == [1.0, 2.0]
+    single_table = (time = [0.0, 1, 2], conc = [0.0, 4, 2])
+    table_doses = [MetidaNCA.DoseTime(time = 2.0), MetidaNCA.DoseTime(time = 1.0)]
+    table_pk = @test_logs (:warn, "DoseTime sorted...") MetidaNCA.pkimport(single_table, :time, :conc; dosetime = table_doses)
+    @test getproperty.(MetidaNCA.getdosetime(table_pk), :time) == [1.0, 2.0]
+
+    exclusions = view([2, 3], :)
+    general4 = MetidaNCA.ElimRange(1, 5, false, exclusions)
+    @test general4.kelstart === 1.0
+    @test general4.kelend === 5.0
+    @test general4.kelexcl == [2.0, 3.0]
+    @test !general4.kelauto
+    general3 = MetidaNCA.ElimRange(1, 5, exclusions)
+    @test general3.kelexcl == [2.0, 3.0]
+    @test !general3.kelauto
+    automatic = MetidaNCA.ElimRange(5, 5, Int[])
+    @test automatic.kelauto
+    @test automatic.kelstart === 5.0
+    @test_throws ErrorException MetidaNCA.checkdosetime(MetidaNCA.DoseTime[])
+
+    multi = MetidaNCA.PKSubject([0.0, 1], (a = [1.0, 2], b = [3.0, 4]),
+        MetidaNCA.ElimRange(), [MetidaNCA.DoseTime()], Dict{Symbol, Any}())
+    @test_throws ErrorException MetidaNCA.getobs(multi)
+    @test MetidaNCA.getobs(multi, :a) == [1.0, 2.0]
+    @test MetidaNCA.getobstype(multi, :b) == Float64
+
+    @test_throws ErrorException MetidaNCA.validobsn([0.0], [1.0, 2.0])
+    @test_throws ArgumentError MetidaNCA.nca!(vector_pk; unsupported = true)
+    @test_throws ArgumentError MetidaNCA.slope([0.0], [1.0, 2.0])
+    @test_throws ArgumentError MetidaNCA.slope([0.0], [1.0])
+    @test_throws ErrorException MetidaNCA.firstobs([0.0], [1.0], 2.0)
+    @test_throws ErrorException MetidaNCA.firstobs([(0.0, 1.0)], [1.0], [100.0], 2.0)
+    @test_throws ErrorException MetidaNCA.lastobs([0.0], [1.0], -1.0)
+    @test_throws ErrorException MetidaNCA.lastobs([(0.0, 1.0)], [1.0], [100.0], 0.0)
+    @test_throws ErrorException MetidaNCA.step_1_filterpksubj([0.0, 1.0], [1.0, 2.0], 1.0, 0.0)
+    @test MetidaNCA.interpolate(1.0, 3.0, 2.0, 8.0, 2.0, :logt, true) ≈ 4.0
+    @test_throws ErrorException MetidaNCA.auctspl(NaN, 1.0, 0.0, 1.0, 0.5, :lint)
+
+    positive = MetidaNCA.nca([2.0], [4.0]; warn = false)
+    @test positive[:Cmax] == positive[:Clast] == 4.0
+    @test positive[:Tlast] == 2.0
+    @test !haskey(positive.result, :AUCall)
+    blq = MetidaNCA.nca([2.0], [NaN]; warn = false)
+    @test blq[:Cmax] == blq[:AUCall] == 0.0
+    @test !haskey(blq.result, :Clast)
+    @test !haskey(blq.result, :Tlast)
+
+    missing_start = @test_logs (:warn, "Start-time not found - automatic kel calclation used.") MetidaNCA.nca(
+        collect(0.0:4.0), [0.0, 8, 4, 2, 1];
+        elimrange = MetidaNCA.ElimRange(5.0, 6.0, false, Float64[]), warn = false)
+    @test missing_start.kelrange.kelauto
+    @test missing_start[:Kel] ≈ log(2)
+
+    elimination_io = IOBuffer()
+    excluded_bound = MetidaNCA.nca(collect(0.0:5.0), [0.0, 8, NaN, 4, 2, 1];
+        elimrange = MetidaNCA.ElimRange(2.0, 5.0, false, Float64[]), io = elimination_io, warn = false)
+    @test occursin("Elimination range bounds in exclusions", String(take!(elimination_io)))
+    @test excluded_bound.kelrange.kelauto
+    @test excluded_bound[:Kel] ≈ log(2)
+
+    multidose = MetidaNCA.pkimport(collect(0.0:3.0), [0.0, 8, 4, 2];
+        dosetime = [MetidaNCA.DoseTime(time = 0.0), MetidaNCA.DoseTime(time = 2.0)])
+    first_dose = MetidaNCA.nca!(multidose; usedose = 1, warn = false)
+    @test first_dose[:Obsnum] == 3
+    @test first_dose[:Tlast] == 2.0
+    @test_throws ErrorException MetidaNCA.nca!(multidose; usedose = -1, warn = false)
+    @test_throws ErrorException MetidaNCA.nca!(multidose; usedose = 3, warn = false)
+
+    logged_pipe = Pipe()
+    logged = redirect_stdout(logged_pipe) do
+        MetidaNCA.nca!(MetidaNCA.DataSet([vector_pk]); verbose = 1, wm = true, warn = false)
+    end
+    close(logged_pipe.in)
+    logged_output = read(logged_pipe, String)
+    @test occursin("Non-compartmental Pharmacokinetic Analysis", logged.metadata[:ncalog])
+    @test logged.metadata[:ncalog] == logged_output
+
+    @test_throws ErrorException MetidaNCA.getkeldata(vector_pk)
+    legacy = MetidaNCA.PKSubject([0.0, 1, 2], [1.0, 2, 3], MetidaNCA.ElimRange(),
+        [MetidaNCA.DoseTime()], Dict{Symbol, Any}())
+    filtered = MetidaNCA.timefilter(legacy, (1.0, 2.0))
+    @test MetidaNCA.gettime(filtered) == [1.0, 2.0]
+    @test MetidaNCA.getobs(filtered) == [2.0, 3.0]
+    @test MetidaNCA.gettime(legacy) == [0.0, 1, 2]
+    @test MetidaNCA.getobs(legacy) == [1.0, 2, 3]
+end
+
 include("upktest.jl")
 include("pdtest.jl")
 
