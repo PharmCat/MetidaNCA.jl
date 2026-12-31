@@ -201,13 +201,16 @@ function linaumc(t₁, t₂, c₁, c₂)
 end
 #Log trapezoidal auc
 function logauc(t₁, t₂, c₁, c₂)
-    return  (t₂-t₁)*(c₂-c₁)/log(c₂/c₁)
+    h = t₂ - t₁
+    Δ = (c₂ - c₁) / c₁
+    Δ == 0 && return h * c₁
+    return h * c₁ * Δ / log1p(Δ)
 end
 #Log trapezoidal aumc
 function logaumc(t₁, t₂, c₁, c₂)
     h = t₂ - t₁
-    u = log(c₂ / c₁)
-    if abs(u) < 1e-4
+    u = log1p((c₂ - c₁) / c₁)
+    if abs(u) < 0.005
         a = 1 + u * (1/2 + u * (1/6 + u * (1/24 + u / 120)))              # expm1(u) / u
         b = 1/2 + u * (1/3 + u * (1/8 + u * (1/30 + u / 144)))            # (exp(u)*(u-1)+1) / u^2
         return c₁ * h * (t₁ * a + h * b)
@@ -1381,7 +1384,7 @@ function step_1_filterupksubj(time, obs, vol, dosetime, dropnegative = true)
     time_cp = time[inds]
     obs_cp  = obs[inds]
     vol_cp  = vol[inds]
-    time_cp, obs_cp, vol_cp
+    time_cp, obs_cp, vol_cp, inds
 end
 
 """
@@ -1490,12 +1493,14 @@ function nca!(data::UPKSubject{Tuple{S, E}, O, VOL, V}, obs::Symbol = NCARESOBS;
     if isnothing(intpm) intpm = calcm end
     # 1. Filter Subjects
     checkupkvalues(gettime(data), getobs(data, obs), data.vol)
-    obs_negative, negativekeep, _ = applynegativepolicy(gettime(data), getobs(data, obs), negative; warn = warn)
+    obs_negative, negativekeep, negmask = applynegativepolicy(gettime(data), getobs(data, obs), negative; warn = warn)
     time_negative = gettime(data)[negativekeep]
     obs_negative = obs_negative[negativekeep]
     vol_negative = data.vol[negativekeep]
+    negmask = negmask[negativekeep]
     isempty(time_negative) && throw(ArgumentError("No valid urine observations after missing-value filtering"))
-    time, obsvals, vol = step_1_filterupksubj(time_negative, obs_negative, vol_negative, used_dosetime_time, false)
+    time, obsvals, vol, inds = step_1_filterupksubj(time_negative, obs_negative, vol_negative, used_dosetime_time, false)
+    negmask = negmask[inds]
     isempty(time) && throw(ArgumentError("No valid urine observations after missing-value filtering"))
     # mean time
     mtime  = map(x-> (x[1]+x[2])/2, time)
@@ -1507,6 +1512,7 @@ function nca!(data::UPKSubject{Tuple{S, E}, O, VOL, V}, obs::Symbol = NCARESOBS;
 
     einds = Int[] # Индексы BLQ
     for i = 1:length(obsvals)
+        negmask[i] && continue
         if isncablq(obsvals[i], limitrule.lloq)
             if limitrule.replace_blq
                 if i <= tmaxn

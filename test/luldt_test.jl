@@ -157,6 +157,16 @@ end
             r = MetidaNCA.nca([0.0, 1.0, 2.0], [0.0, a, c]; calcm = :luld, warn = false).result
             @test r[:AUMClast] / a ≈ 2 - 5e-10 / 6 rtol = 1e-10
         end
+        for u in (-2e-4, -1.01e-4, -1e-4, -5e-4, -1e-3)
+            c = exp(u)
+            ref = Float64(setprecision(256) do
+                z = BigFloat(u)
+                cc = exp(z)
+                (cc * (2z - 1) - (z - 1)) / z^2
+            end)
+            r = MetidaNCA.nca([0.0, 1.0, 2.0], [0.0, 1.0, c]; calcm = :luld, warn = false).result
+            @test r[:AUMClast] - 0.5 ≈ ref rtol = 1e-10
+        end
 
         y = [0.0, 10, 8, 4, 2]
         for mode in (:logt, :luld, :luldt)
@@ -198,5 +208,19 @@ end
             dosetime = MetidaNCA.DoseTime(dose = 100.0, time = 0.0), warn = false).result
         @test ev[:Vz_F] ≈ 100 / (23 * log(2) + 2)
         @test ev[:Cl_F] ≈ 100 / (23 + 2 / log(2))
+    end
+
+    # ---------------------------------------------------------------- T8 ----
+    # Log-trapezoid near-equal concentrations.
+    @testset "  T8 Log-trapezoid near-equal concentrations                 " begin
+        for x in (3.0, 10.0, 0.1), mode in (:logt, :luld, :luldt)
+            r = MetidaNCA.nca([0.0, 1.0, 2.0], [0.0, x, prevfloat(x)];
+                calcm = mode, warn = false).result
+            @test r[:AUClast] ≈ 1.5 * x rtol = 1e-12
+        end
+        r = MetidaNCA.nca([0.0, 1.0, 2.0]u"hr", [0.0, 10.0, prevfloat(10.0)]u"mg/L";
+            calcm = :logt,
+            dosetime = MetidaNCA.DoseTime(time = 0.0u"hr", dose = 100.0u"mg"), warn = false).result
+        @test ustrip(uconvert(u"mg*hr/L", r[:AUClast])) ≈ 15.0 rtol = 1e-12
     end
 end
