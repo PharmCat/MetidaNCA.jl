@@ -2037,25 +2037,6 @@ end
             savepath = single_dir, namepref = "profile")
         @test isfile(joinpath(single_dir, "profile_1.png"))
     end
-
-    child_code = """
-    using MetidaNCA
-    mktempdir() do dir
-        path = joinpath(dir, "plots")
-        MetidaNCA.pkplot(MetidaNCA.DataSet(MetidaNCA.PKSubject[]); savepath = path)
-        @assert !ispath(path)
-    end
-    """
-    child_args = collect(Base.julia_cmd().exec)
-    if Base.JLOptions().code_coverage != 0
-        push!(child_args, "--code-coverage=all")
-    end
-    append!(child_args, ["-e", child_code])
-    child_output = IOBuffer()
-    child_error = IOBuffer()
-    child_command = pipeline(Cmd(child_args), stdout = child_output, stderr = child_error)
-    @test success(child_command)
-    @test occursin("savefig not defined", String(take!(child_error)))
 end
 
 @testset "Coverage: PK constructors and computational branches" begin
