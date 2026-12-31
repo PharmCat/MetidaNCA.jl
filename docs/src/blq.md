@@ -38,8 +38,8 @@ implementation without independent reference output.
 - **BLQ marker (`NaN`)**: an explicitly identified BLQ concentration, not a
   missing value. Under the default PK policy it becomes zero and remains a
   retained observation.
-- **Numeric BLQ**: a concentration strictly below `LLOQ`. A concentration equal
-  to `LLOQ` is quantifiable.
+- **Numeric BLQ**: any concentration below `LLOQ`, including a measured zero
+  (`0`). A concentration equal to `LLOQ` is quantifiable.
 - **Quantifiable**: a concentration greater than or equal to `LLOQ`. Terminal
   elimination and `Tlast` additionally require a positive concentration.
 - **Retained observation**: an actual observation remaining after missing-value
@@ -49,11 +49,23 @@ implementation without independent reference output.
 
 Without a specified `LLOQ`, numeric concentrations must not be guessed to be
 BLQ. Only explicit BLQ markers are classified without it. `LLOQ` and
-concentrations must use compatible units. A measured zero is not missing.
+concentrations must use compatible units. A measured zero is not missing; it is
+a numeric BLQ below `LLOQ`.
 
 Negative source concentrations are not BLQ values. They are processed before
 BLQ replacement according to the separate
-[negative-concentration policy](@ref negative_policy).
+[negative-concentration policy](@ref negative_policy) and are not reclassified
+as BLQ afterward.
+
+!!! warning "Laboratory BLQ codes"
+    A non-numeric concentration string that does not match the `blq` label is
+    imported as `missing` and removed from the working list. A missing or
+    mis-specified BLQ code therefore changes `AUCall`, `AUClast`, and dependent
+    parameters: for `["0", "10", "BLQ", "4", "2"]`, `AUCall` is `15` with
+    `blq = "BLQ"` but `22` when the label is not passed. The label is compared
+    exactly (case and spaces matter). Control laboratory codes
+    organisationally and always pass `blq`, or normalise the source data before
+    import; do not rely on silent row removal.
 
 Missing, NaN, or infinite times and duplicate times are input errors. Unordered
 unique times are sorted together with their observations during import. Dose and

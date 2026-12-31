@@ -19,7 +19,7 @@ The default and primary policy is `blqextr = :ignore`.
 | Value | Rule |
 |:---|:---|
 | `:ignore` | Exclude the tail after the last positive quantifiable observation (`Tlast`, `Clast`), including measured zeros and terminal BLQ values; extrapolate from actual `Clast` using predicted boundary concentrations. |
-| `:zero` | Integrate observations through the first terminal BLQ (`Tzero`) and set the concentration to zero from that point onward; a measured zero before `Tzero` remains an observation, and no regression-based tail is added. |
+| `:zero` | Integrate observations through the first terminal BLQ (`Tzero`) using their limit-rule replacement values, and use a zero tail beyond `Tzero`; a measured zero before `Tzero` remains an observation, and no regression-based tail is added. |
 | `:keep` | Compatibility mode: retain terminal BLQ values as ordinary working concentrations (zero under the default replacement) and extrapolate from the last observation. |
 
 The `:keep` mode is retained for compatibility with earlier `:extr` results and
@@ -41,6 +41,21 @@ last quantifiable observation is at `Tlast = 5`, and terminal BLQ values occur a
 `t = 6` and `t = 7`. For `AUC_0_8`, `:ignore` gives `26.375`, `:zero` gives `24`,
 and `:keep` gives `24.125`. The predicted-concentration mode `:pred` is
 independent of `blqextr` and gives approximately `25.524716321555686`.
+
+## Additivity
+
+Partial AUC with `prtext = :pred` is additive: observed integration stops at
+`Tlast` for any endpoint beyond `Tlast`, and the analytic tail is a fixed
+exponential, so `AUC(a,d) = AUC(a,c) + AUC(c,d)` for any split `c`.
+
+Partial AUC with `prtext = :extr` is additive for `blqextr = :zero` and
+`blqextr = :keep`, whose observed base is independent of the endpoint. With
+`blqextr = :ignore` and `calcm = :lint`, the tail segment from `Clast` to the
+predicted endpoint is a linear trapezoid whose shape depends on the right
+boundary, so the split across the terminal-BLQ boundary is not additive. This
+is intentional: it is the documented consequence of integrating a chord instead
+of the exponential tail. With `calcm = :luld` or `calcm = :logt`, the tail is
+exponential and the property is restored.
 
 ## [Implementation status](@id terminal_blq_implementation_status)
 
