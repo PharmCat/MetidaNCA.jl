@@ -201,6 +201,15 @@ end
     unitful_drop = MetidaNCA.nca!(unitful_subject; negative = :drop, warn = false)
     @test unitful_drop[:AR] ≈ 1050.0u"mg"
     @test unitful_drop[:Vol] == 150.0u"L"
+
+    # R02: a zeroed negative must not be reclassified as BLQ under a positive LLOQ.
+    r02rule = MetidaNCA.LimitRule(lloq = 1.0, btmax = 0.0, atmax = 0.5,
+        replace_blq = true, drop_missing = true)
+    r02 = MetidaNCA.nca!(MetidaNCA.upkimport([0.0, 1.0, 2.0, 3.0],
+        [1.0, 2.0, 3.0, 4.0], [8.0, 4.0, 2.0, -2.0], fill(100.0, 4));
+        negative = :zero, limitrule = r02rule, warn = false)
+    @test r02[:AR] == 1400.0
+    @test r02[:Vol] == 400.0
 end
 
 

@@ -46,16 +46,16 @@ independent of `blqextr` and gives approximately `25.524716321555686`.
 
 Partial AUC with `prtext = :pred` is additive: observed integration stops at
 `Tlast` for any endpoint beyond `Tlast`, and the analytic tail is a fixed
-exponential, so `AUC(a,d) = AUC(a,c) + AUC(c,d)` for any split `c`.
+exponential, so `AUC(a,d) = AUC(a,c) + AUC(c,d)` for any allowed split `c`.
 
-Partial AUC with `prtext = :extr` is additive for `blqextr = :zero` and
-`blqextr = :keep`, whose observed base is independent of the endpoint. With
-`blqextr = :ignore` and `calcm = :lint`, the tail segment from `Clast` to the
-predicted endpoint is a linear trapezoid whose shape depends on the right
-boundary, so the split across the terminal-BLQ boundary is not additive. This
-is intentional: it is the documented consequence of integrating a chord instead
-of the exponential tail. With `calcm = :luld` or `calcm = :logt`, the tail is
-exponential and the property is restored.
+Partial AUC with `prtext = :extr` is **not** additive across the terminal-BLQ
+boundary in general. The discrepancy `AUC(a,d) - AUC(a,c) - AUC(c,d)` depends on
+`blqextr`, `calcm`, and the limit-rule replacement `atmax`; it is zero only in
+particular configurations, for example `:extr` with `blqextr = :keep` on the
+observed portion, or `:extr` with `blqextr = :zero` when the terminal BLQ
+contributes zero. Changing `calcm` to `:luld`/`:logt`/`:luldt` does **not** by
+itself restore additivity for `blqextr = :ignore`, because the observed base
+changes at `Tlast` independently of the tail trapezoid rule.
 
 ## [Implementation status](@id terminal_blq_implementation_status)
 

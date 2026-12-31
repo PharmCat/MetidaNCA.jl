@@ -125,7 +125,8 @@ logarithm.
   `intpm`. This calculates an integration boundary; it does not restore a
   missing sample.
 - An endpoint after `Tlast` but within the observed range, including trailing
-  BLQ samples, uses ordinary observed integration and does not require `Kel`.
+  BLQ samples, uses ordinary observed integration and does not require `Kel`,
+  except for `prtext = :pred`, whose modeling starts at `Tlast`.
 - An interval containing only trailing BLQ observations within the observed
   range has zero area.
 
