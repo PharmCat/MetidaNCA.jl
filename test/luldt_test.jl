@@ -139,4 +139,64 @@ end
             end
         end
     end
+
+    # ---------------------------------------------------------------- T6 ----
+    # AUMC numeric stability and unit-scale invariance.
+    @testset "  T6 AUMC numeric stability and unit-scale invariance       " begin
+        for d in (1e-6, 1e-8, 1e-10, 1e-12)
+            c = 1 - d
+            ref = Float64(setprecision(256) do
+                z = log(BigFloat(c))
+                ((2z - 1) * c - (z - 1)) / z^2
+            end)
+            r = MetidaNCA.nca([0.0, 1.0, 2.0], [0.0, 1.0, c]; calcm = :luld, warn = false).result
+            @test r[:AUMClast] - 0.5 ≈ ref rtol = 1e-10
+        end
+        for a in (0.1, 0.3, 10.0)
+            c = a * (1 - 1e-10)
+            r = MetidaNCA.nca([0.0, 1.0, 2.0], [0.0, a, c]; calcm = :luld, warn = false).result
+            @test r[:AUMClast] / a ≈ 2 - 5e-10 / 6 rtol = 1e-10
+        end
+
+        y = [0.0, 10, 8, 4, 2]
+        for mode in (:logt, :luld, :luldt)
+            scaled = MetidaNCA.nca(collect(0.0:4.0), y * 1e-10; calcm = mode, warn = false).result[:AUClast] / 1e-10
+            base = MetidaNCA.nca(collect(0.0:4.0), y; calcm = mode, warn = false).result[:AUClast]
+            @test scaled ≈ base rtol = 1e-10
+        end
+    end
+
+    # ---------------------------------------------------------------- T7 ----
+    # Core parameters on the analytic profile.
+    @testset "  T7 Core parameters on the analytic profile                " begin
+        y = [0.0, 10, 8, 4, 2]
+        t = collect(0.0:4.0)
+        r = MetidaNCA.nca(t, y; warn = false).result
+        @test r[:Cmax] == 10
+        @test r[:Tmax] == 1
+        @test r[:Tlast] == 4
+        @test r[:Clast] == 2
+        @test r[:AUClast] ≈ 23.0
+        @test r[:AUCall] ≈ 23.0
+        @test r[:AUMClast] ≈ 42.0
+        @test r[:Kel] ≈ log(2)
+        @test r[:HL] ≈ 1.0
+        @test r[:AUCinf] ≈ 23 + 2 / log(2)
+        @test r[:MRTlast] ≈ 42 / 23
+
+        @test MetidaNCA.auc_sparse([0.0, 1.0, 2.0, 3.0, 4.0], y) ≈ 23.0
+
+        shifted = MetidaNCA.nca(collect(10.0:14.0), y;
+            dosetime = MetidaNCA.DoseTime(dose = 10.0, time = 10.0), warn = false).result
+        @test shifted[:AUMClast] ≈ 42.0
+
+        iv = MetidaNCA.nca(t, y; adm = :iv,
+            dosetime = MetidaNCA.DoseTime(dose = 100.0, time = 0.0), warn = false).result
+        @test iv[:Cl] ≈ 100 / (23 + 2 / log(2))
+
+        ev = MetidaNCA.nca(t, y;
+            dosetime = MetidaNCA.DoseTime(dose = 100.0, time = 0.0), warn = false).result
+        @test ev[:Vz_F] ≈ 100 / (23 * log(2) + 2)
+        @test ev[:Cl_F] ≈ 100 / (23 + 2 / log(2))
+    end
 end

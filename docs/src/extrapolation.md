@@ -39,6 +39,19 @@ observed trailing BLQ zero is added, and `blqextr` does not change `:pred`.
 terminal regression. The exception is `:extr` with `blqextr = :zero` and an
 actual terminal BLQ run: its zero tail and observed area do not require `Kel`.
 
+Additivity of partial AUC across the terminal-BLQ boundary is described in the
+[terminal-BLQ policy](@ref terminal_blq_policy): `:pred` and the `:zero`/`:keep`
+variants of `:extr` are additive, while `:extr` with `blqextr = :ignore` and
+`calcm = :lint` is not because its linear tail is a per-window trapezoid.
+
+Because the `:extr` tail is integrated with `calcm`, `calcm = :lint` produces a
+linear chord. This chord is non-monotone for `blqextr = :keep` (it starts from a
+zero BLQ value, so the area can decrease as the window lengthens) and diverges
+from the standard exponential tail for long windows: for example `AUC_0_100`
+with `:extr` is `23 + 96 * (1 + 2^-96) ≈ 119`, while `:pred` gives
+`23 + 2 * (1 - 2^-96) / log(2) ≈ 25.885`. Use `:pred` or `calcm = :luld` /
+`calcm = :logt` for the standard exponential tail.
+
 A start before dose time, an end not later than the start, or a start beyond the
 permitted range is an error. The same BLQ/missing policy applies to partial AUMC
 if that parameter is added.

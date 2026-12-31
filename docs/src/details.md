@@ -24,7 +24,7 @@ The `blq` keyword sets the label of BLQ values in the source data. It can be `Na
 
 `blq = "NaN"` works as `blq = NaN`. If `blq` is not `NaN`, `NaN` values in the data are not BLQ and become `missing`.
 
-The label is compared with the string in the data exactly: case and spaces matter, so `"BLQ "` and `"blq"` do not match `blq = "BLQ"` and become `missing`. Numeric strings are parsed with `tryparse(Float64, s)`, which accepts leading and trailing spaces.
+The label is compared with the string in the data exactly: case and spaces matter, so `"BLQ "` and `"blq"` do not match `blq = "BLQ"` and become `missing`. Numeric strings are parsed with `tryparse(Float64, s)`, which accepts leading and trailing spaces. See the [missing and BLQ policy](@ref blq_policy) warning on laboratory BLQ codes for the analysis consequences of an unrecognised label.
 
 ```julia
 ds = pkimport(data, :Time, :Concentration, :Subject; blq = "BLQ")

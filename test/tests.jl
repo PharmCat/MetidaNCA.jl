@@ -1505,6 +1505,148 @@ end
         @test_throws "Start time can't be greater than last time point (12.0)!" MetidaNCA.nca!(subject;
             partials = [(22.0, 23.0)], prtext = :extr, warn = false)
     end
+
+    @testset "Same-segment partial window                                " begin
+        t = [0.0, 1, 2, 3, 4]
+        c = [0.0, 10, 8, 4, 2]
+        inner = MetidaNCA.nca(t, c; partials = [(1.2, 1.8)], warn = false).result
+        @test inner[Symbol("AUC_1.2_1.8")] ≈ 5.4 rtol = 1e-12
+
+        constant = MetidaNCA.nca(t, [0.0, 10, 10, 10, 10]; partials = [(1.2, 1.8)], warn = false).result
+        @test constant[Symbol("AUC_1.2_1.8")] ≈ 6.0 rtol = 1e-12
+
+        inner_log = MetidaNCA.nca(t, c; partials = [(2.2, 2.8)], calcm = :luld, warn = false).result
+        @test inner_log[Symbol("AUC_2.2_2.8")] ≈ 8 * (2^(-0.2) - 2^(-0.8)) / log(2) rtol = 1e-12
+    end
+
+    @testset "Partial AUC grid against independent reference            " begin
+        y = [0.0, 10, 8, 4, 2]
+        pk(x = y; t = collect(0.0:length(x) - 1), kw...) =
+            MetidaNCA.nca(copy(t), copy(x); warn = false, kw...).result
+        p(a, d, x = y; kw...) = pk(x; partials = [(a, d)], kw...)[Symbol("AUC_$(a)_$(d)")]
+
+        function area(t, c, a, d, method)
+            peak = argmax(c)
+            total = 0.0
+            for i in 1:length(t) - 1
+                left = max(a, t[i]); right = min(d, t[i + 1])
+                left < right || continue
+                x, z = c[i], c[i + 1]; width = t[i + 1] - t[i]
+                exponential = min(x, z) > 0 && x != z &&
+                    ((method == :logt && i >= peak) || (method == :luld && z < x) ||
+                     (method == :luldt && z < x && i >= peak))
+                if exponential
+                    k = log(z / x) / width
+                    total += x * exp(k * (left - t[i])) * expm1(k * (right - left)) / k
+                else
+                    total += (right - left) * (x + (z - x) * ((left + right) / 2 - t[i]) / width)
+                end
+            end
+            total
+        end
+
+        for (label, t, c) in (("regular", collect(0.0:4.0), y),
+                ("irregular", [0.0, 0.5, 2.0, 3.0, 5.5], [0.0, 12.0, 6.0, 9.0, 3.0]))
+            cuts = [t[i] + j * (t[i + 1] - t[i]) / 4 for i in 1:4 for j in 0:3]
+            push!(cuts, last(t))
+            windows = [(a, d) for a in cuts for d in cuts if a < d]
+            for method in (:lint, :logt, :luld, :luldt), (a, d) in windows
+                @test p(a, d, c; t = t, calcm = method) ≈ area(t, c, a, d, method) rtol = 1e-10 atol = 1e-12
+            end
+        end
+
+        # Named regressions subsumed by the grid above.
+        @test p(1.5, 2.5) ≈ 7.75 rtol = 1e-12
+        @test p(1, 2; calcm = :logt) ≈ 2 / log(1.25) rtol = 1e-12
+        @test p(1, 1.5; calcm = :logt) ≈ (10 - sqrt(80)) / log(1.25) rtol = 1e-12
+        @test p(1, 1.5; calcm = :logt) + p(1.5, 2; calcm = :logt) ≈ 2 / log(1.25) rtol = 1e-12
+    end
+end
+
+@testset "  Measured zero vs zeroed negative                          " begin
+    lr = MetidaNCA.LimitRule(; lloq = 1.0, btmax = 0.0, atmax = 0.5,
+        replace_blq = true, drop_missing = true)
+    t = [0.0, 1, 2, 3, 4, 5]
+
+    # A measured zero is a numeric BLQ below LLOQ and is replaced by atmax.
+    measured = MetidaNCA.nca(t, [0.0, 10, 8, 4, 2, 0.0]; limitrule = lr, warn = false).result
+    @test measured[:AUCall] ≈ 24.25
+
+    # A negative zeroed by the negative policy is not reclassified as BLQ.
+    zeroed = MetidaNCA.nca(t, [0.0, 10, 8, 4, 2, -2.0]; negative = :zero, limitrule = lr, warn = false).result
+    @test zeroed[:AUCall] ≈ 24.0
+end
+
+@testset "  BLQ, missing and negative reference values                 " begin
+    y = [0.0, 10, 8, 4, 2]
+    b = [y; NaN; NaN]
+    pk(x; t = collect(0.0:length(x) - 1), kw...) =
+        MetidaNCA.nca(copy(t), copy(x); warn = false, kw...).result
+    p(a, d, x = y; kw...) = pk(x; partials = [(a, d)], kw...)[Symbol("AUC_$(a)_$(d)")]
+    lr = MetidaNCA.LimitRule(; lloq = 1.0, btmax = 0.0, atmax = 0.5,
+        replace_blq = true, drop_missing = true)
+
+    # BLQ markers (NaN) become zero under the default rule.
+    @test pk(b)[:AUCall] ≈ 24.0
+    @test pk(b)[:NpLZ] == 3
+
+    # Missing values are removed; BLQ markers are not missing.
+    @test pk([0.0, 10, missing, 4, 2])[:AUCall] ≈ 22.0
+    @test pk([0.0, 10, NaN, 4, 2])[:AUCall] ≈ 15.0
+    @test pk([y; missing])[:Obsnum] == 5
+    @test pk([0.0, 10, missing, 4, 2]; t = [0.0, 1.0, 2.0, 3.0, 4.0])[:Obsnum] == 4
+
+    # String BLQ labels map to NaN; unmapped labels become missing.
+    @test pk(["0", "10", "BLQ", "4", "2"]; blq = "BLQ")[:AUCall] ≈ 15.0
+    @test pk(["0", "10", "BLQ", "4", "2"])[:AUCall] ≈ 22.0
+
+    # Negative concentration policies.
+    @test pk([y; -2.0; -4.0]; negative = :keep)[:AUCall] ≈ 20.0
+    @test pk([y; -2.0]; negative = :keep)[:Kel] ≈ log(2)
+    @test_throws ArgumentError pk([y; -2.0])
+    @test pk([y; -2.0]; negative = :drop)[:Obsnum] == 5
+    @test pk([y; -2.0]; negative = :warn)[:AUCall] ≈ 23.0
+    @test p(4, 5, [y; -2.0]; negative = :keep) ≈ 0.0 atol = 1e-12
+    @test p(5, 6, [y; -2.0; -4.0]; negative = :keep) ≈ -3.0 atol = 1e-12
+
+    # Numeric BLQ classification at a custom positive LLOQ.
+    @test pk([y; 0.5]; limitrule = lr)[:Tlast] == 4
+    @test pk([y; 1.0]; limitrule = lr)[:Tlast] == 5
+    @test p(0, 8, b; prtext = :extr, blqextr = :zero, limitrule = lr) ≈ 24.25
+
+    # Trailing zero and custom Kel with a trailing BLQ.
+    @test pk([0.0, 10, 8, 4, 2, 0.0])[:Tlast] == 4
+    @test pk([y; NaN]; limitrule = lr)[:NpLZ] == 3
+
+    # A fully removed BLQ profile returns an empty result instead of erroring.
+    no_blq = MetidaNCA.LimitRule(; lloq = 0.0, btmax = 0.0, atmax = 0.0,
+        replace_blq = false, drop_missing = true)
+    @test pk([NaN, NaN]; limitrule = no_blq)[:Obsnum] == 0
+end
+
+@testset "  Input and boundary validation regressions                 " begin
+    y = [0.0, 10, 8, 4, 2]
+    b = [y; NaN; NaN]
+    pk(x; t = collect(0.0:length(x) - 1), kw...) =
+        MetidaNCA.nca(copy(t), copy(x); warn = false, kw...).result
+    p(a, d, x = y; kw...) = pk(x; partials = [(a, d)], kw...)[Symbol("AUC_$(a)_$(d)")]
+
+    @test_throws ArgumentError pk([y; Inf])
+    @test_throws ArgumentError pk(y; t = [0.0, 1, 2, 3, Inf])
+    @test_throws ErrorException pk(y; t = [0.0, 1, 2, 3, 3])
+
+    @test isnan(p(0, 8, b; prtext = :nan))
+    @test p(0, 8, b; prtext = :last) ≈ 24.0
+    @test_throws ErrorException p(0, 8, b)
+    @test_throws ErrorException p(7, 8, b; prtext = :nan)
+    @test p(6, 8, b; prtext = :last) ≈ 0.0 atol = 1e-12
+
+    for (a, d) in ((-1, 2), (2, 2), (2, 1))
+        @test_throws ErrorException p(a, d)
+    end
+
+    @test_throws ArgumentError p(0, Inf; prtext = :pred)
+    @test_throws ArgumentError p(0, NaN; prtext = :last)
 end
 
 @testset "  Partial AUC extrapolation policies                       " begin
@@ -1596,6 +1738,36 @@ end
         @test pred_result[:AUC_0_6] ≈ 23 + 1 / log(2)
     end
 
+    @testset "Partial AUC additivity at the terminal-BLQ boundary" begin
+        btime = [0.0, 1, 2, 3, 4, 5, 6]
+        bconc = [0.0, 10, 8, 4, 2, NaN, NaN]
+        pauc(a, d; kw...) = MetidaNCA.nca(copy(btime), copy(bconc); warn = false,
+            partials = [(a, d)], kw...).result[Symbol("AUC_$(a)_$(d)")]
+
+        pred_split = pauc(0, 8; prtext = :pred) - pauc(0, 6; prtext = :pred) -
+            pauc(6, 8; prtext = :pred)
+        @test pred_split ≈ 0.0 atol = 1e-12
+
+        q(a, d) = pauc(a, d; prtext = :extr, blqextr = :ignore)
+        @test q(0, 8) - q(0, 6) - q(6, 8) ≈ 21 / 8
+    end
+
+    @testset "Partial AUC :extr linear-tail documented behavior" begin
+        btime = [0.0, 1, 2, 3, 4, 5, 6]
+        bconc = [0.0, 10, 8, 4, 2, NaN, NaN]
+        pauc(a, d; kw...) = MetidaNCA.nca(copy(btime), copy(bconc); warn = false,
+            partials = [(a, d)], kw...).result[Symbol("AUC_$(a)_$(d)")]
+
+        # :extr/:keep starts its linear chord from a zero BLQ value.
+        keep8 = pauc(0, 8; prtext = :extr, blqextr = :keep)
+        keep12 = pauc(0, 12; prtext = :extr, blqextr = :keep)
+        @test keep12 < keep8
+
+        # :extr/:ignore linear chord diverges from the exponential tail on long windows.
+        @test pauc(0, 100; prtext = :extr) ≈ 23 + 96 * (1 + 2.0^-96)
+        @test pauc(0, 100; prtext = :pred) ≈ 23 + 2 * (1 - 2.0^-96) / log(2)
+    end
+
     @testset "Missing terminal regression" begin
         short_subject = MetidaNCA.pkimport([0.0, 1.0, 2.0], [1.0, NaN, NaN]; warn = false)
         for (prtext, blqextr) in ((:extr, :ignore), (:extr, :keep), (:pred, :ignore))
@@ -1685,6 +1857,37 @@ end
         @test_throws ArgumentError MetidaNCA.nca!(subject; blqextr = :invalid, warn = false)
         @test_throws ErrorException MetidaNCA.nca!(subject; limitrule = rule,
             partials = [(9, 10)], prtext = :nan, warn = false)
+    end
+
+    @testset "Terminal BLQ mode reference values                       " begin
+        y = [0.0, 10, 8, 4, 2]
+        b = [y; NaN; NaN]
+        pk(x; t = collect(0.0:length(x) - 1), kw...) =
+            MetidaNCA.nca(copy(t), copy(x); warn = false, kw...).result
+        p(a, d, x = y; kw...) = pk(x; partials = [(a, d)], kw...)[Symbol("AUC_$(a)_$(d)")]
+
+        for (mode, v) in ((:ignore, 27.25), (:keep, 24.125), (:zero, 24.0))
+            @test p(0, 8, b; prtext = :extr, blqextr = mode) ≈ v rtol = 1e-12
+        end
+        @test p(0, 8, b; prtext = :pred) ≈ 23 + 1.875 / log(2) rtol = 1e-12
+        @test p(0, 12, b; prtext = :extr, blqextr = :keep) ≈ 24.0234375 rtol = 1e-12
+
+        qk(a, d) = p(a, d, b; prtext = :extr, blqextr = :keep)
+        @test qk(0, 8) - qk(0, 6) - qk(6, 8) ≈ 0.0 atol = 1e-12
+        qz(a, d) = p(a, d, b; prtext = :extr, blqextr = :zero)
+        @test qz(0, 8) - qz(0, 6) - qz(6, 8) ≈ 0.0 atol = 1e-12
+
+        @test p(0, 8, b; prtext = :extr, blqextr = :ignore, calcm = :luld) ≈
+            5 + 2 / log(1.25) + 6 / log(2) + 1.875 / log(2) rtol = 1e-12
+
+        @test p(0, 5, [0.0, 4.0, NaN]; prtext = :extr, blqextr = :zero) ≈ 4.0
+        @test isnan(p(0, 5, [0.0, 4.0, NaN]; prtext = :pred))
+        @test isnan(p(0, 5, [0.0, 4.0, NaN]; prtext = :extr))
+
+        for mode in (:ignore, :zero)
+            qm(a, d) = p(a, d, b; prtext = :extr, blqextr = mode)
+            @test qm(0, 12) >= qm(0, 8)
+        end
     end
 end
 
@@ -2195,7 +2398,27 @@ include("pdtest.jl")
     pd =  MetidaNCA.pdimport(upd, :time, :obs; bl = 3.0, th = 1.5, id = Dict(:subj => 1))
     @test_nowarn pd_rds = MetidaNCA.nca!(pd);
     #pd_rds = MetidaNCA.nca!(pd, io = io, verbose = 2)
-    
+
+    # Analytic Ctau/AUCtau values on the toy profile with shifted Unitful times.
+    for (tau, ct, ar) in ((3.0, 4.0, 20.0), (3.5, 3.0, 21.75), (6.0, 0.5, 25.5)),
+            shift in (0.0, 10.0)
+        dt = MetidaNCA.DoseTime(time = shift * u"hr", dose = 100.0u"mg", tau = tau * u"hr")
+        yy = [0.0, 10, 8, 4, 2]u"mg/L"
+        tt = (collect(0.0:4.0) .+ shift)u"hr"
+        r = MetidaNCA.nca(tt, yy; dosetime = dt, warn = false).result
+        @test ustrip(uconvert(u"mg/L", r[:Ctau])) ≈ ct
+        @test ustrip(uconvert(u"mg*hr/L", r[:AUCtau])) ≈ ar
+    end
+
+    # Non-unit Ctau with a trailing BLQ is zero.
+    rctau = MetidaNCA.nca(collect(0.0:5.0), [0.0, 10, 8, 4, 2, NaN];
+        dosetime = MetidaNCA.DoseTime(dose = 10.0, time = 0.0, tau = 5.0), warn = false).result
+    @test rctau[:Ctau] == 0.0
+
+    # Non-unit AUCtau on the toy profile.
+    rtau = MetidaNCA.nca(collect(0.0:4.0), [0.0, 10, 8, 4, 2];
+        dosetime = MetidaNCA.DoseTime(dose = 10.0, time = 0.0, tau = 3.0), warn = false).result
+    @test rtau[:AUCtau] ≈ 20.0
 end
 
 @testset "  DataFrames                                               " begin

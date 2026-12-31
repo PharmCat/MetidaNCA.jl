@@ -71,6 +71,8 @@ function applynegativepolicy(time, obs, negative; warn = true)
     end
     obs_cp = copy(obs)
     keep = trues(length(obs_cp))
+    negmask = falses(length(obs_cp))
+    negmask[neginds] .= true
     if negative == :zero
         for i in neginds
             obs_cp[i] = zero(obs_cp[i])
@@ -78,7 +80,7 @@ function applynegativepolicy(time, obs, negative; warn = true)
     elseif negative == :drop
         keep[neginds] .= false
     end
-    return obs_cp, keep
+    return obs_cp, keep, negmask
 end
 
 function isncablq(value, lloq)
@@ -203,7 +205,15 @@ function logauc(t₁, t₂, c₁, c₂)
 end
 #Log trapezoidal aumc
 function logaumc(t₁, t₂, c₁, c₂)
-    return (t₂-t₁) * (t₂*c₂-t₁*c₁) / log(c₂/c₁) - (t₂-t₁)^2 * (c₂-c₁) / log(c₂/c₁)^2
+    h = t₂ - t₁
+    u = log(c₂ / c₁)
+    if abs(u) < 1e-4
+        a = 1 + u * (1/2 + u * (1/6 + u * (1/24 + u / 120)))              # expm1(u) / u
+        b = 1/2 + u * (1/3 + u * (1/8 + u * (1/30 + u / 144)))            # (exp(u)*(u-1)+1) / u^2
+        return c₁ * h * (t₁ * a + h * b)
+    else
+        return c₁ * h * (t₁ * expm1(u) / u + h * (exp(u) * (u - 1) + 1) / u^2)
+    end
 end
 #Intrapolation
 #linear prediction bx from ax, a1 < ax < a2
@@ -309,7 +319,7 @@ end #end slope
 function aucpart(t₁, t₂, c₁, c₂, calcm, aftertmax)
     if calcm == :lint || c₁ <= zero(c₁) && c₂ <= zero(c₂)
         auc   =  linauc(t₁, t₂, c₁, c₂)
-    elseif calcm == :logt && aftertmax && c₁ > zero(c₁) && c₂ > zero(c₂) && !isapprox(c₁, c₂; atol=sqrt(eps())) # or check c₁ > c₂ > 0
+    elseif calcm == :logt && aftertmax && c₁ > zero(c₁) && c₂ > zero(c₂) && c₁ != c₂ # or check c₁ > c₂ > 0
         auc   =  logauc(t₁, t₂, c₁, c₂)
     elseif calcm == :luld &&  c₁ > c₂ > zero(c₂)
         auc   =  logauc(t₁, t₂, c₁, c₂)
@@ -323,7 +333,7 @@ end
 function aumcpart(t₁, t₂, c₁, c₂, calcm, aftertmax)
     if calcm == :lint || c₁ <= zero(c₁) && c₂ <= zero(c₂)
         aumc  = linaumc(t₁, t₂, c₁, c₂)
-    elseif calcm == :logt && aftertmax && c₁ > zero(c₁) && c₂ > zero(c₂) && !isapprox(c₁, c₂; atol=sqrt(eps())) 
+    elseif calcm == :logt && aftertmax && c₁ > zero(c₁) && c₂ > zero(c₂) && c₁ != c₂ 
         aumc  = logaumc(t₁, t₂, c₁, c₂)
     elseif calcm == :luld &&  c₁ > c₂ > zero(c₂)
         aumc  = logaumc(t₁, t₂, c₁, c₂)
@@ -393,7 +403,7 @@ function step_1_filterpksubj(_time::AbstractVector{T1}, _obs::AbstractVector{T2}
     time = _time[inds]
     obs  = Vector{typeof(zero(T2))}(undef, length(inds))
     copyto!(obs, view(_obs, inds))
-    time, obs  # return time, obs 
+    time, obs, inds  # return time, obs, inds
 end
 #2
 #=
@@ -866,16 +876,18 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
 ################################################################################
     # STEP 1 FILTER ALL BEFORE DOSETIME AND AFTER LAST TIME
     checkpkinput(gettime(data), getobs(data, obs))
-    obs_negative, negativekeep = applynegativepolicy(gettime(data), getobs(data, obs), negative; warn = warn)
+    obs_negative, negativekeep, negmask = applynegativepolicy(gettime(data), getobs(data, obs), negative; warn = warn)
     time_negative = gettime(data)[negativekeep]
     obs_negative = obs_negative[negativekeep]
+    negmask = negmask[negativekeep]
     if validobsn(time_negative, obs_negative, false) == 0 # Если нет наблюдений кроме пропущенных возвращаем результат с указанием - 0 наблюдений
         result[:Obsnum] = 0
         return NCAPKResult(data, options, result)
     end
     # 1.1 
     # Удаляем missing, Inf,  -Inf
-    time_cp, obs_cp = step_1_filterpksubj(time_negative, obs_negative, used_dosetime_time, lasttime, false)
+    time_cp, obs_cp, inds = step_1_filterpksubj(time_negative, obs_negative, used_dosetime_time, lasttime, false)
+    negmask = negmask[inds]
     
 ################################################################################
     # STEP 2 - CMAX TMAX FOR TAU RANGE Clast Tlast;
@@ -889,6 +901,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
     # 2.2 apply BLQ policy
     einds = Int[] # Индексы BLQ
     for i = 1:length(obs_cp)
+        negmask[i] && continue
         if isncablq(obs_cp[i], limitrule.lloq)
             if limitrule.replace_blq
                 if i <= tmaxn
@@ -909,6 +922,10 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
         einds = [newinds[i] for i in einds if keep[i]]
         deleteat!(time_cp, naninds)
         deleteat!(obs_cp, naninds)
+    end
+    if isempty(obs_cp)
+        result[:Obsnum] = 0
+        return NCAPKResult(data, options, result)
     end
     sort!(einds)
     # 2.4 If TAU set, calculates start and end timepoints for AUCtau
@@ -1091,7 +1108,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
                 #remoove part after tau
         elseif used_dosetime_tau > time_cp[end] && haskel
                 #extrapolation
-            result[:Ctau] = exp(result[:LZint] + result[:LZ] * (used_dosetime_tau + used_dosetime_time))
+            result[:Ctau] = exp(result[:LZint] + result[:LZ] / oneunit(T) * (used_dosetime_tau + used_dosetime_time)) * oneunit(O)
             eaucpartl = aucpart(time_cp[end], used_dosetime_tau, obs_cp[end], result[:Ctau], calcm, true)
             eaumcpartl = aumcpart(time_cp[end], used_dosetime_tau, obs_cp[end], result[:Ctau], calcm, true)
         else
@@ -1159,6 +1176,12 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
             etime <= stime && return zeroauc
             firstp = findfirst(x -> x >= stime, time_cp)
             lastp  = findlast(x -> x <= etime, time_cp)
+            if firstp == lastp + 1
+                aftertmax = time_cp[lastp] >= ptmax
+                cstart = interpolate(time_cp[lastp], time_cp[firstp], stime, obs_cp[lastp], obs_cp[firstp], intpm, aftertmax)
+                cend   = interpolate(time_cp[lastp], time_cp[firstp], etime, obs_cp[lastp], obs_cp[firstp], intpm, aftertmax)
+                return aucpart(stime, etime, cstart, cend, calcm, aftertmax)
+            end
             firstpart = zeroauc
             lastpart  = zeroauc
             if stime < time_cp[firstp]
@@ -1166,8 +1189,8 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
                 firstpart += aucpart(stime, time_cp[firstp], firstpartc, obs_cp[firstp], calcm, stime > ptmax)
             end
             if etime > time_cp[lastp]
-                lastpartc = interpolate(time_cp[lastp], time_cp[lastp + 1], etime, obs_cp[lastp], obs_cp[lastp + 1], intpm, time_cp[lastp] > ptmax)
-                lastpart += aucpart(time_cp[lastp], etime, obs_cp[lastp], lastpartc, calcm, time_cp[lastp] > ptmax)
+                lastpartc = interpolate(time_cp[lastp], time_cp[lastp + 1], etime, obs_cp[lastp], obs_cp[lastp + 1], intpm, time_cp[lastp] >= ptmax)
+                lastpart += aucpart(time_cp[lastp], etime, obs_cp[lastp], lastpartc, calcm, time_cp[lastp] >= ptmax)
             end
             aucpartial = zeroauc
             if firstp != lastp
@@ -1181,6 +1204,9 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
         for prt in partials
             stimeobs = prt[1]
             etimeobs = prt[2]
+            if !isfinite(stimeobs) || !isfinite(etimeobs)
+                throw(ArgumentError("Partial AUC start and end times must be finite"))
+            end
             if stimeobs < used_dosetime_time error("Start time can't be less than dose time!") end
             if etimeobs < used_dosetime_time error("End time can't be less than dose time!") end
             if etimeobs <= stimeobs error("End time can't be less or equal start time!") end
@@ -1189,7 +1215,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
             etime = etimeobs - used_dosetime_time
             if etime > last(time_cp) && prtext == :err error("End time can't be greater than last time point ($(last(time_cp)+used_dosetime_time))! Use keyword `prtext=:nan`, `prtext=:last`, `prtext=:extr` or `prtext=:pred`...") end
             if stime > last(time_cp) error("Start time can't be greater than last time point ($(last(time_cp)+used_dosetime_time))!") end
-            if etime <= last(time_cp)
+            if etime <= last(time_cp) && !(prtext == :pred && tlastn > 0 && etime > time_cp[tlastn])
                 aucpartial = observedpart(stime, etime)
             elseif prtext == :nan || isnothing(prtext)
                 aucpartial = NaN * zeroauc
@@ -1464,7 +1490,7 @@ function nca!(data::UPKSubject{Tuple{S, E}, O, VOL, V}, obs::Symbol = NCARESOBS;
     if isnothing(intpm) intpm = calcm end
     # 1. Filter Subjects
     checkupkvalues(gettime(data), getobs(data, obs), data.vol)
-    obs_negative, negativekeep = applynegativepolicy(gettime(data), getobs(data, obs), negative; warn = warn)
+    obs_negative, negativekeep, _ = applynegativepolicy(gettime(data), getobs(data, obs), negative; warn = warn)
     time_negative = gettime(data)[negativekeep]
     obs_negative = obs_negative[negativekeep]
     vol_negative = data.vol[negativekeep]
@@ -1714,7 +1740,7 @@ function nca!(data::PDSubject{T,O}, obs::Union{Symbol, Nothing} = nothing;
         result[:Obsnum] = 0
         return NCAPDResult(data, options, result)
     end
-    time_cp, obs_cp = step_1_filterpksubj(gettime(data), getobs(data), first(gettime(data)), last(gettime(data)), false)
+    time_cp, obs_cp, _ = step_1_filterpksubj(gettime(data), getobs(data), first(gettime(data)), last(gettime(data)), false)
     if length(obs_cp) < 2
         return NCAPDResult(data, options, result)
     end
