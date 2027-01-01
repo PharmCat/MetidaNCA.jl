@@ -226,7 +226,7 @@ end
 
     # ---------------------------------------------------------------- T9 ----
     # Log-trapezoid at large concentration drops.
-    @testset "  Trapezoidal rules; analytic validations           " begin
+    @testset "  T9 Log-trapezoid at large concentration drops          " begin
         r = MetidaNCA.nca([0.0, 1.0, 2.0], [0.0, 1.0, 2.0^-60]; calcm = :logt, warn = false).result
         @test r[:AUClast] ≈ 0.52404492 rtol = 1e-8
         @test r[:AUMClast] ≈ 0.52462308 rtol = 1e-8
@@ -244,5 +244,22 @@ end
         r32 = MetidaNCA.nca(Float32[0, 1, 2], Float32[0, 1, 2.0f0^-25]; calcm = :logt, warn = false).result
         @test isfinite(r32[:AUClast])
         @test r32[:AUClast] > 0.5
+
+        # V02: finite positive extremes must not collapse to a zero area.
+        @test isfinite(MetidaNCA.logauc(0.0, 1.0, floatmax(Float64), 1e-16))
+        @test MetidaNCA.logauc(0.0, 1.0, floatmax(Float64), 1e-16) > 0
+        @test isfinite(MetidaNCA.logaumc(0.0, 1.0, floatmax(Float64), 1e-16))
+    end
+
+    # ---------------------------------------------------------------- T10 ----
+    # Partial AUC additivity on non-positive segments.
+    @testset "  T10 Partial AUC additivity on non-positive segments         " begin
+        t = collect(0.0:6.0)
+        c = [0.0, 10, 0, 9, 8, 4, 2]
+        r = MetidaNCA.nca(t, c; calcm = :luld, intpm = :calcm, prtext = :pred,
+            partials = [(1, 2), (1, 1.5), (1.5, 2), (1.25, 1.75)], warn = false).result
+        @test r[:AUC_1_2] ≈ 5.0 rtol = 1e-12
+        @test r[:AUC_1_2] ≈ r[Symbol("AUC_1_1.5")] + r[Symbol("AUC_1.5_2")] rtol = 1e-12
+        @test r[Symbol("AUC_1.25_1.75")] ≈ 2.5 rtol = 1e-12
     end
 end

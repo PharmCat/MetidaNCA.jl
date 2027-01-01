@@ -40,10 +40,11 @@ terminal regression. The exception is `:extr` with `blqextr = :zero` and an
 actual terminal BLQ run: its zero tail and observed area do not require `Kel`.
 
 Additivity of partial AUC across the terminal-BLQ boundary is described in the
-[terminal-BLQ policy](@ref terminal_blq_policy). In short: `:pred` is additive;
-`:extr` is not additive in general — the discrepancy depends on `blqextr`,
-`calcm`, and `atmax`, and is not removed merely by choosing a logarithmic
-`calcm`.
+[terminal-BLQ policy](@ref terminal_blq_policy). In short: `:pred` is additive
+when boundary interpolation and integration are consistent
+(`intpm = :calcm`); `:extr` is not additive in general — the discrepancy depends
+on `blqextr`, `calcm`, and `atmax`, and is not removed merely by choosing a
+logarithmic `calcm`.
 
 Because the `:extr` tail is integrated with `calcm`, `calcm = :lint` produces a
 linear chord. This chord is non-monotone for `blqextr = :keep` (it starts from a

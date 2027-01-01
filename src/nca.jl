@@ -200,6 +200,11 @@ function linaumc(t₁, t₂, c₁, c₂)
     return (t₂-t₁)*(t₁*c₁+t₂*c₂)/2
 end
 #Log trapezoidal auc
+function _logratio(c₁, c₂)
+    r = c₂ / c₁
+    isfinite(r) && !iszero(r) && return log(r)
+    return log(c₂ / oneunit(c₂)) - log(c₁ / oneunit(c₁))
+end
 function logauc(t₁, t₂, c₁, c₂)
     h = t₂ - t₁
     Δ = (c₂ - c₁) / c₁
@@ -207,14 +212,14 @@ function logauc(t₁, t₂, c₁, c₂)
         Δ == 0 && return h * c₁
         return h * c₁ * Δ / log1p(Δ)
     else
-        return h * (c₂ - c₁) / log(c₂ / c₁)
+        return h * (c₂ - c₁) / _logratio(c₁, c₂)
     end
 end
 #Log trapezoidal aumc
 function logaumc(t₁, t₂, c₁, c₂)
     h = t₂ - t₁
     Δ = (c₂ - c₁) / c₁
-    u = abs(Δ) < 0.5 ? log1p(Δ) : log(c₂ / c₁)
+    u = abs(Δ) < 0.5 ? log1p(Δ) : _logratio(c₁, c₂)
     if abs(u) < 0.005
         a = 1 + u * (1/2 + u * (1/6 + u * (1/24 + u / 120)))              # expm1(u) / u
         b = 1/2 + u * (1/3 + u * (1/8 + u * (1/30 + u / 144)))            # (exp(u)*(u-1)+1) / u^2
@@ -1188,19 +1193,33 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
             lastp  = findlast(x -> x <= etime, time_cp)
             if firstp == lastp + 1
                 aftertmax = time_cp[lastp] >= ptmax
-                cstart = interpolate(time_cp[lastp], time_cp[firstp], stime, obs_cp[lastp], obs_cp[firstp], intpm, aftertmax)
-                cend   = interpolate(time_cp[lastp], time_cp[firstp], etime, obs_cp[lastp], obs_cp[firstp], intpm, aftertmax)
+                o₁ = obs_cp[lastp]; o₂ = obs_cp[firstp]
+                cstart = interpolate(time_cp[lastp], time_cp[firstp], stime, o₁, o₂, intpm, aftertmax)
+                cend   = interpolate(time_cp[lastp], time_cp[firstp], etime, o₁, o₂, intpm, aftertmax)
+                if intpm == calcm && (o₁ <= zero(o₁) || o₂ <= zero(o₂))
+                    return linauc(stime, etime, cstart, cend)
+                end
                 return aucpart(stime, etime, cstart, cend, calcm, aftertmax)
             end
             firstpart = zeroauc
             lastpart  = zeroauc
             if stime < time_cp[firstp]
-                firstpartc = interpolate(time_cp[firstp - 1], time_cp[firstp], stime, obs_cp[firstp - 1], obs_cp[firstp], intpm, stime > ptmax)
-                firstpart += aucpart(stime, time_cp[firstp], firstpartc, obs_cp[firstp], calcm, stime > ptmax)
+                o₁ = obs_cp[firstp - 1]; o₂ = obs_cp[firstp]
+                firstpartc = interpolate(time_cp[firstp - 1], time_cp[firstp], stime, o₁, o₂, intpm, stime > ptmax)
+                if intpm == calcm && (o₁ <= zero(o₁) || o₂ <= zero(o₂))
+                    firstpart += linauc(stime, time_cp[firstp], firstpartc, o₂)
+                else
+                    firstpart += aucpart(stime, time_cp[firstp], firstpartc, o₂, calcm, stime > ptmax)
+                end
             end
             if etime > time_cp[lastp]
-                lastpartc = interpolate(time_cp[lastp], time_cp[lastp + 1], etime, obs_cp[lastp], obs_cp[lastp + 1], intpm, time_cp[lastp] >= ptmax)
-                lastpart += aucpart(time_cp[lastp], etime, obs_cp[lastp], lastpartc, calcm, time_cp[lastp] >= ptmax)
+                o₁ = obs_cp[lastp]; o₂ = obs_cp[lastp + 1]
+                lastpartc = interpolate(time_cp[lastp], time_cp[lastp + 1], etime, o₁, o₂, intpm, time_cp[lastp] >= ptmax)
+                if intpm == calcm && (o₁ <= zero(o₁) || o₂ <= zero(o₂))
+                    lastpart += linauc(time_cp[lastp], etime, o₁, lastpartc)
+                else
+                    lastpart += aucpart(time_cp[lastp], etime, o₁, lastpartc, calcm, time_cp[lastp] >= ptmax)
+                end
             end
             aucpartial = zeroauc
             if firstp != lastp
