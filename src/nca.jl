@@ -203,19 +203,25 @@ end
 function logauc(t₁, t₂, c₁, c₂)
     h = t₂ - t₁
     Δ = (c₂ - c₁) / c₁
-    Δ == 0 && return h * c₁
-    return h * c₁ * Δ / log1p(Δ)
+    if abs(Δ) < 0.5
+        Δ == 0 && return h * c₁
+        return h * c₁ * Δ / log1p(Δ)
+    else
+        return h * (c₂ - c₁) / log(c₂ / c₁)
+    end
 end
 #Log trapezoidal aumc
 function logaumc(t₁, t₂, c₁, c₂)
     h = t₂ - t₁
-    u = log1p((c₂ - c₁) / c₁)
+    Δ = (c₂ - c₁) / c₁
+    u = abs(Δ) < 0.5 ? log1p(Δ) : log(c₂ / c₁)
     if abs(u) < 0.005
         a = 1 + u * (1/2 + u * (1/6 + u * (1/24 + u / 120)))              # expm1(u) / u
         b = 1/2 + u * (1/3 + u * (1/8 + u * (1/30 + u / 144)))            # (exp(u)*(u-1)+1) / u^2
         return c₁ * h * (t₁ * a + h * b)
     else
-        return c₁ * h * (t₁ * expm1(u) / u + h * (exp(u) * (u - 1) + 1) / u^2)
+        L = (c₂ - c₁) / u
+        return h * (t₁ * L + h * (c₂ - L) / u)
     end
 end
 #Intrapolation
@@ -719,8 +725,9 @@ Non-compartmental (NCA) analysis of a single PK subject.
 * `blqextr` - terminal-BLQ handling for `prtext = :extr`:
     - `:ignore` (default) - ignore the tail after the last positive quantifiable
       observation (`Tlast`) and extrapolate from actual `Clast`;
-    - `:zero` - use zero concentration from the first terminal BLQ observation
-      (`Tzero`), retaining any measured zero before `Tzero`;
+    - `:zero` - integrate observations through the first terminal BLQ (`Tzero`)
+      using their limit-rule replacement value, then use a zero tail beyond
+      `Tzero`; a measured zero before `Tzero` remains an observation;
     - `:keep` - compatibility mode: retain terminal BLQ working concentrations
       and extrapolate from the last observation;
   without a terminal BLQ run all modes are equivalent; `blqextr` does not affect

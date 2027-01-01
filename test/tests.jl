@@ -1563,7 +1563,7 @@ end
     end
 end
 
-@testset "  Measured zero vs zeroed negative                          " begin
+@testset "  Measured zero vs zeroed negative                         " begin
     lr = MetidaNCA.LimitRule(; lloq = 1.0, btmax = 0.0, atmax = 0.5,
         replace_blq = true, drop_missing = true)
     t = [0.0, 1, 2, 3, 4, 5]
@@ -1577,7 +1577,7 @@ end
     @test zeroed[:AUCall] ≈ 24.0
 end
 
-@testset "  BLQ, missing and negative reference values                 " begin
+@testset "  BLQ, missing and negative reference values               " begin
     y = [0.0, 10, 8, 4, 2]
     b = [y; NaN; NaN]
     pk(x; t = collect(0.0:length(x) - 1), kw...) =
@@ -1624,7 +1624,7 @@ end
     @test pk([NaN, NaN]; limitrule = no_blq)[:Obsnum] == 0
 end
 
-@testset "  Input and boundary validation regressions                 " begin
+@testset "  Input and boundary validation regressions                " begin
     y = [0.0, 10, 8, 4, 2]
     b = [y; NaN; NaN]
     pk(x; t = collect(0.0:length(x) - 1), kw...) =
@@ -2142,7 +2142,7 @@ end
     @test_throws ErrorException MetidaNCA.auc_sparse([2,1], [1,2])
 end
 
-@testset "Coverage: display and plotting branches" begin
+@testset "Coverage: display and plotting branches                    " begin
     pk = MetidaNCA.pkimport(collect(0.0:4.0), [0.0, 8, 4, 2, 1]; id = Dict(:group => 1))
     result = MetidaNCA.nca!(pk; warn = false)
     legacy = MetidaNCA.PKSubject([0.0, 1, 2], [1.0, 2, 3], MetidaNCA.ElimRange(),
@@ -2242,7 +2242,7 @@ end
     end
 end
 
-@testset "Coverage: PK constructors and computational branches" begin
+@testset "Coverage: PK constructors and computational branches       " begin
     table = (
         time = [0.0, 1, 2, 0, 1, 2],
         conc = [0.0, 4, 2, 0, 8, 4],

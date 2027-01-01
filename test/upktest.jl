@@ -131,7 +131,7 @@ end
 end
 
 
-@testset "UPK negative concentration policy                         " begin
+@testset "UPK negative concentration policy                          " begin
     stime = [0.0, 1.0, 2.0]
     etime = [1.0, 2.0, 4.0]
     conc = [10.0, -5.0, 1.0]
@@ -245,7 +245,7 @@ end
         [10.0, 8.0, 4.0], [100.0, 100.0, 100.0], 2.0) == 2
 end
 
-@testset "UPK coverage: doses, NaN filtering and rate helpers" begin
+@testset "UPK coverage: doses, NaN filtering and rate helpers        " begin
     subject = MetidaNCA.upkimport([0.0, 1], [1.0, 2], [10.0, 5], [100.0, 100])
     dose = MetidaNCA.DoseTime(dose = 100, time = 0.0)
     @test MetidaNCA.setdosetime!(subject, dose) === subject

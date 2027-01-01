@@ -383,8 +383,9 @@ according to `prtext`:
   `Clast_pred` at `Tlast`, independently of `blqextr`.
 
 For `prtext = :extr`, `blqextr = :ignore` (default) excludes the tail after the
-last positive quantifiable observation (`Tlast`), `:zero` sets concentration to
-zero from the first terminal BLQ (`Tzero`), and
+last positive quantifiable observation (`Tlast`), `:zero` integrates observations
+through the first terminal BLQ (`Tzero`) using its limit-rule replacement value
+and then uses a zero tail beyond `Tzero`, and
 `:keep` preserves the earlier behavior of extrapolating from the last working
 observation. `:extr` and `:pred` return `NaN` without terminal regression;
 `:zero` with a terminal BLQ run does not require `Kel`. See the

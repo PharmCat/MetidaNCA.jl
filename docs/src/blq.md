@@ -128,7 +128,9 @@ logarithm.
   BLQ samples, uses ordinary observed integration and does not require `Kel`,
   except for `prtext = :pred`, whose modeling starts at `Tlast`.
 - An interval containing only trailing BLQ observations within the observed
-  range has zero area.
+  range has zero area under ordinary integration (`:last`/`:extr`). With
+  `prtext = :pred`, the part after `Tlast` follows the terminal regression, so
+  such an interval is not necessarily zero.
 
 For endpoints beyond the observed range, see the
 [extrapolation policy](@ref extrapolation_policy) and the
