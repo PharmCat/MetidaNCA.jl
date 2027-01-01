@@ -34,6 +34,14 @@ With `:zero` and an actual terminal BLQ run, the zero tail and observed area do
 not require `Kel`. The other regression-based modes return `NaN` for the
 affected window when no successful terminal regression is available.
 
+!!! note "Migration from 0.10.0"
+    In 0.10.1 `prtext = :pred` stops the observed integration at `Tlast` for
+    any endpoint beyond `Tlast`, including endpoints inside a trailing BLQ run.
+    A window ending inside that run therefore uses the analytic tail and
+    requires `Kel` (otherwise the result is `NaN`), whereas 0.10.0 used ordinary
+    observed integration there. Compare affected subjects and record the
+    modeling start before migrating.
+
 ## Validation example
 
 For the profile in the [extrapolation example](@ref extrapolation_example), the
