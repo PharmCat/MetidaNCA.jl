@@ -176,7 +176,7 @@ end
     @test_throws ArgumentError MetidaNCA.nca!(before; warn = false)
 end
 
-@testset "PD coverage: constructors, NaN and terminal tau" begin
+@testset "PD coverage: constructors, NaN and terminal tau            " begin
     convenience = MetidaNCA.PDSubject([0.0, 1], [1.0, 2], 0.0, 0.0, Dict{Symbol, Any}())
     @test MetidaNCA.getdosetime(convenience) == MetidaNCA.DoseTime()
     @test MetidaNCA.getobs(convenience) == [1.0, 2.0]

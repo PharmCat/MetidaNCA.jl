@@ -4,7 +4,7 @@ function tableprint_string(args...; kwargs...)
     return String(take!(io))
 end
 
-@testset "Internal compact table rendering" begin
+@testset "Internal compact table rendering                           " begin
     @test MetidaNCA._siground(3, 4) === 3
     @test MetidaNCA._siground("value", 4) == "value"
     table = MetidaNCA.metida_table([1, 2, 3], [0.0, 1, 2], [0.0, 10, 5]; names = (:N, :Time, :Observations))
@@ -46,7 +46,7 @@ end
     @test !occursin("Adjusted", unicode_output)
 end
 
-@testset "Subject and NCA table output" begin
+@testset "Subject and NCA table output                               " begin
     pk = MetidaNCA.pkimport([0.0, 1, 2], [0.0, 10.0, 5.0]; warn = false)
     upk = MetidaNCA.upkimport([0.0, 1], [1.0, 2], [10.0, 5.0], [100.0, 100.0])
     pd = MetidaNCA.pdimport([0.0, 1, 2], [1.0, 2.0, 3.0])

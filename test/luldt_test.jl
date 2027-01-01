@@ -29,12 +29,12 @@ function trapauc(time, obs, rule)
     return s
 end
 
-@testset verbose = true "  Trapezoidal rules; analytic validation                  " begin
+@testset verbose = true "  Trapezoidal rules; analytic validation              " begin
 
     # ---------------------------------------------------------------- T1 ----
     # The log trapezoid is exact on an exponential:
     #   (t₂-t₁)(C₂-C₁)/ln(C₂/C₁) = (C₁-C₂)/k = ∫C dt
-    @testset "  T1 Log rules are exact on a mono-exponential profile    " begin
+    @testset "  T1 Log rules are exact on a mono-exponential profile" begin
         k, C0 = 0.35, 100.0
         t = [0.0, 0.5, 1.0, 2.0, 3.5, 5.0, 8.0, 12.0]
         c = C0 .* exp.(-k .* t)
@@ -50,7 +50,7 @@ end
     # ---------------------------------------------------------------- T2 ----
     # The same exponential through the full nca! calculation
     # AUClast, AUMClast, AUCinf, AUMCinf, Kel, HL, MRTinf.
-    @testset "  T2 Full NCA chain against closed-form values            " begin
+    @testset "  T2 Full NCA chain against closed-form values        " begin
         k, C0 = 0.35, 100.0
         t = [0.0, 0.5, 1.0, 2.0, 3.5, 5.0, 8.0, 12.0]
         c = C0 .* exp.(-k .* t)
@@ -80,7 +80,7 @@ end
     # ---------------------------------------------------------------- T3 ----
     # Strictly ascending profile: no rule uses the log, all four must give the
     # same value - the area of linear trapezoids.
-    @testset "  T3 Linear branch on a strictly ascending profile        " begin
+    @testset "  T3 Linear branch on a strictly ascending profile    " begin
         t = [0.0, 1.0, 2.5, 4.0, 7.0]
         c = [0.0, 20.0, 55.0, 80.0, 140.0]
         lin = sum(_lintrap(t[i], t[i+1], c[i], c[i+1]) for i in 1:length(t)-1)
@@ -92,7 +92,7 @@ end
 
     # ---------------------------------------------------------------- T4 ----
     # The switching rule through identities with externally validated methods.
-    @testset "  T4 Switching-rule identities                            " begin
+    @testset "  T4 Switching-rule identities                        " begin
         auc(t, c, m) = MetidaNCA.auc(t, c; calcm = m)
 
         # A. one peak: rise to Tmax, then decline.
@@ -129,7 +129,7 @@ end
 
     # ---------------------------------------------------------------- T5 ----
     # Independent recalculation on real data
-    @testset "  T5 Independent reimplementation on pkdata2              " begin
+    @testset "  T5 Independent reimplementation on pkdata2          " begin
         for subj in sort(unique(pkdata2.Subject))
             g = pkdata2[pkdata2.Subject .== subj, :]
             t = float.(g.Time)
@@ -142,7 +142,7 @@ end
 
     # ---------------------------------------------------------------- T6 ----
     # AUMC numeric stability and unit-scale invariance.
-    @testset "  T6 AUMC numeric stability and unit-scale invariance       " begin
+    @testset "  T6 AUMC numeric stability and unit-scale invariance   " begin
         for d in (1e-6, 1e-8, 1e-10, 1e-12)
             c = 1 - d
             ref = Float64(setprecision(256) do
@@ -178,7 +178,7 @@ end
 
     # ---------------------------------------------------------------- T7 ----
     # Core parameters on the analytic profile.
-    @testset "  T7 Core parameters on the analytic profile                " begin
+    @testset "  T7 Core parameters on the analytic profile            " begin
         y = [0.0, 10, 8, 4, 2]
         t = collect(0.0:4.0)
         r = MetidaNCA.nca(t, y; warn = false).result
@@ -212,7 +212,7 @@ end
 
     # ---------------------------------------------------------------- T8 ----
     # Log-trapezoid near-equal concentrations.
-    @testset "  T8 Log-trapezoid near-equal concentrations                 " begin
+    @testset "  T8 Log-trapezoid near-equal concentrations             " begin
         for x in (3.0, 10.0, 0.1), mode in (:logt, :luld, :luldt)
             r = MetidaNCA.nca([0.0, 1.0, 2.0], [0.0, x, prevfloat(x)];
                 calcm = mode, warn = false).result
@@ -222,5 +222,27 @@ end
             calcm = :logt,
             dosetime = MetidaNCA.DoseTime(time = 0.0u"hr", dose = 100.0u"mg"), warn = false).result
         @test ustrip(uconvert(u"mg*hr/L", r[:AUClast])) ≈ 15.0 rtol = 1e-12
+    end
+
+    # ---------------------------------------------------------------- T9 ----
+    # Log-trapezoid at large concentration drops.
+    @testset "  Trapezoidal rules; analytic validations           " begin
+        r = MetidaNCA.nca([0.0, 1.0, 2.0], [0.0, 1.0, 2.0^-60]; calcm = :logt, warn = false).result
+        @test r[:AUClast] ≈ 0.52404492 rtol = 1e-8
+        @test r[:AUMClast] ≈ 0.52462308 rtol = 1e-8
+
+        y = [0.0, 10, 8, 4, 2]
+        z = MetidaNCA.nca(collect(0.0:4.0), y; calcm = :luld, prtext = :extr,
+            partials = [(4, 64)], warn = false).result
+        @test z[:AUC_4_64] ≈ 2.88539008 rtol = 1e-8
+
+        s = MetidaNCA.nca(collect(0.0:4.0), y; calcm = :luld,
+            dosetime = MetidaNCA.DoseTime(time = 0.0, dose = 100.0, tau = 64.0), warn = false).result
+        @test s[:AUCtau] ≈ 25.50440056 rtol = 1e-8
+        @test s[:AUMCtau] ≈ 58.01180434 rtol = 1e-8
+
+        r32 = MetidaNCA.nca(Float32[0, 1, 2], Float32[0, 1, 2.0f0^-25]; calcm = :logt, warn = false).result
+        @test isfinite(r32[:AUClast])
+        @test r32[:AUClast] > 0.5
     end
 end

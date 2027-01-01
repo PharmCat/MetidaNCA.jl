@@ -46,7 +46,11 @@ independent of `blqextr` and gives approximately `25.524716321555686`.
 
 Partial AUC with `prtext = :pred` is additive: observed integration stops at
 `Tlast` for any endpoint beyond `Tlast`, and the analytic tail is a fixed
-exponential, so `AUC(a,d) = AUC(a,c) + AUC(c,d)` for any allowed split `c`.
+exponential, so `AUC(a,d) = AUC(a,c) + AUC(c,d)` for any allowed split `c`. This
+holds when boundary interpolation and integration are consistent — use
+`intpm = :calcm`. A mixed `intpm ≠ calcm` builds the split boundary with a
+different model than the observed segment, so whole-profile additivity is not
+guaranteed.
 
 Partial AUC with `prtext = :extr` is **not** additive across the terminal-BLQ
 boundary in general. The discrepancy `AUC(a,d) - AUC(a,c) - AUC(c,d)` depends on
