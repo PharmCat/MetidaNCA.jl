@@ -58,7 +58,9 @@ exponential, so `AUC(a,d) = AUC(a,c) + AUC(c,d)` for any allowed split `c`. This
 holds when boundary interpolation and integration are consistent — use
 `intpm = :calcm`. A mixed `intpm ≠ calcm` builds the split boundary with a
 different model than the observed segment, so whole-profile additivity is not
-guaranteed.
+guaranteed; the same mixed settings can also make accumulated partial AUC and
+`AUCtau` non-monotone as the window endpoint moves. For the steady-state
+`AUCtau` scenario prefer `intpm = :calcm`.
 
 Partial AUC with `prtext = :extr` is **not** additive across the terminal-BLQ
 boundary in general. The discrepancy `AUC(a,d) - AUC(a,c) - AUC(c,d)` depends on

@@ -275,13 +275,17 @@ end
         @test r[:AUMCtau] ≈ 9.375 rtol = 1e-12
         @test r[:AUCtau] ≈ r[Symbol("AUC_0.0_1.5")] rtol = 1e-12
 
-        # Continuity/monotonicity as tau approaches the BLQ sample.
+        # Continuity/monotonicity and the independent formula 10 - 5(2 - tau)^2.
+        prev = -Inf
         for tau in (1.5, 1.75, 1.9, 1.99, 1.9999, 2.0)
             rr = MetidaNCA.nca([0.0, 1.0, 2.0], [0.0, 10.0, NaN];
                 dosetime = MetidaNCA.DoseTime(time = 0.0, dose = 100.0, tau = tau),
                 calcm = :luld, intpm = :calcm, prtext = :err,
                 partials = [(0.0, tau)], warn = false).result
             @test rr[:AUCtau] ≈ rr[Symbol("AUC_0.0_$(tau)")] rtol = 1e-10
+            @test rr[:AUCtau] ≈ 10 - 5 * (2 - tau)^2 rtol = 1e-10
+            @test rr[:AUCtau] >= prev
+            prev = rr[:AUCtau]
         end
 
         # Unitful profile; equality with pAUC, unchanged by a time shift.
@@ -294,5 +298,41 @@ end
                 partials = [(shift * u"hr", (shift + 12.0) * u"hr")], warn = false).result
             @test r[:AUCtau] ≈ r[Symbol("AUC_$(shift) hr_$(shift + 12.0) hr")] rtol = 1e-10
         end
+
+        # X01: a sample exactly at d + tau stays an observation.
+        d = 4.4
+        t = [0.0, 6.0, 12.0] .+ d
+        r = MetidaNCA.nca(t, [0.0, 10.0, 0.0];
+            dosetime = MetidaNCA.DoseTime(time = d, dose = 100.0, tau = 12.0),
+            calcm = :luld, partials = [(d, t[end])], warn = false).result
+        @test haskey(r, :Ctau)
+        @test haskey(r, :AUCtau)
+        @test r[:Ctau] == 0.0
+        @test r[:AUCtau] ≈ 60.0 rtol = 1e-10
+        @test r[Symbol("AUC_4.4_16.4")] ≈ 60.0 rtol = 1e-10
+
+        # X01: with terminal regression, the observed sample at tau wins over prediction.
+        for z in (0.0, NaN, 1.5)
+            tt = [0.0, 2.4, 4.8, 7.2, 9.6, 12.0] .+ d
+            cc = [0.0, 12.0, 8.0, 4.0, 2.0, z]
+            rr = MetidaNCA.nca(tt, cc;
+                dosetime = MetidaNCA.DoseTime(time = d, dose = 100.0, tau = 12.0),
+                calcm = :luld, intpm = :calcm, warn = false).result
+            @test haskey(rr, :Ctau)
+            @test rr[:Ctau] ≈ (isnan(z) ? 0.0 : z) rtol = 1e-10
+        end
+
+        # X02: zero denominators must not produce Inf for Unitful.
+        ru = MetidaNCA.nca([0.0, 1.0, 2.0]u"hr", [0.0, 10.0, 0.0]u"mg/L";
+            dosetime = MetidaNCA.DoseTime(time = 0.0u"hr", dose = 100.0u"mg", tau = 2.0u"hr"),
+            calcm = :lint, warn = false).result
+        @test !haskey(ru, :Swing) || !isinf(ru[:Swing])
+        @test !haskey(ru, :Swingtau) || !isinf(ru[:Swingtau])
+
+        rp = MetidaNCA.nca([0.0, 1.0, 2.0]u"hr", [5.0, 10.0, 8.0]u"mg/L";
+            dosetime = MetidaNCA.DoseTime(time = 0.0u"hr", dose = 100.0u"mg", tau = 2.0u"hr"),
+            calcm = :lint, warn = false).result
+        @test rp[:Swing] ≈ (10.0 - 5.0) / 5.0
+        @test rp[:Swingtau] ≈ (10.0 - 8.0) / 8.0
     end
 end
