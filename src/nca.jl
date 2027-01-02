@@ -1117,9 +1117,15 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
         eaucpartl  = zeroauc
         eaumcpartl = zeroaumc
         if time_cp[taulastp] < used_dosetime_tau < time_cp[end]
-            result[:Ctau] = interpolate(time_cp[taulastp], time_cp[taulastp + 1], used_dosetime_tau, obs_cp[taulastp], obs_cp[taulastp + 1], intpm, true)
-            eaucpartl = aucpart(time_cp[taulastp], used_dosetime_tau, obs_cp[taulastp], result[:Ctau], calcm, true)
-            eaumcpartl = aumcpart(time_cp[taulastp], used_dosetime_tau, obs_cp[taulastp], result[:Ctau], calcm, true)
+            o₁ = obs_cp[taulastp]; o₂ = obs_cp[taulastp + 1]
+            result[:Ctau] = interpolate(time_cp[taulastp], time_cp[taulastp + 1], used_dosetime_tau, o₁, o₂, intpm, true)
+            if intpm == calcm && (o₁ <= zero(o₁) || o₂ <= zero(o₂))
+                eaucpartl  = linauc(time_cp[taulastp], used_dosetime_tau, o₁, result[:Ctau])
+                eaumcpartl = linaumc(time_cp[taulastp], used_dosetime_tau, o₁, result[:Ctau])
+            else
+                eaucpartl  = aucpart(time_cp[taulastp], used_dosetime_tau, o₁, result[:Ctau], calcm, true)
+                eaumcpartl = aumcpart(time_cp[taulastp], used_dosetime_tau, o₁, result[:Ctau], calcm, true)
+            end
                 #remoove part after tau
         elseif used_dosetime_tau > time_cp[end] && haskel
                 #extrapolation

@@ -226,7 +226,7 @@ end
 
     # ---------------------------------------------------------------- T9 ----
     # Log-trapezoid at large concentration drops.
-    @testset "  T9 Log-trapezoid at large concentration drops          " begin
+    @testset "  T9 Log-trapezoid at large concentration drops               " begin
         r = MetidaNCA.nca([0.0, 1.0, 2.0], [0.0, 1.0, 2.0^-60]; calcm = :logt, warn = false).result
         @test r[:AUClast] ≈ 0.52404492 rtol = 1e-8
         @test r[:AUMClast] ≈ 0.52462308 rtol = 1e-8
@@ -261,5 +261,38 @@ end
         @test r[:AUC_1_2] ≈ 5.0 rtol = 1e-12
         @test r[:AUC_1_2] ≈ r[Symbol("AUC_1_1.5")] + r[Symbol("AUC_1.5_2")] rtol = 1e-12
         @test r[Symbol("AUC_1.25_1.75")] ≈ 2.5 rtol = 1e-12
+    end
+
+    # ---------------------------------------------------------------- T11 ----
+    # AUCtau/AUMCtau agree with partial AUC.
+    @testset "  T11 AUCtau/AUMCtau agree with partial AUC                " begin
+        r = MetidaNCA.nca([0.0, 1.0, 2.0], [0.0, 10.0, NaN];
+            dosetime = MetidaNCA.DoseTime(time = 0.0, dose = 100.0, tau = 1.5),
+            calcm = :luld, intpm = :calcm, prtext = :err,
+            partials = [(0.0, 1.5)], warn = false).result
+        @test r[:Ctau] == 5.0
+        @test r[:AUCtau] ≈ 8.75 rtol = 1e-12
+        @test r[:AUMCtau] ≈ 9.375 rtol = 1e-12
+        @test r[:AUCtau] ≈ r[Symbol("AUC_0.0_1.5")] rtol = 1e-12
+
+        # Continuity/monotonicity as tau approaches the BLQ sample.
+        for tau in (1.5, 1.75, 1.9, 1.99, 1.9999, 2.0)
+            rr = MetidaNCA.nca([0.0, 1.0, 2.0], [0.0, 10.0, NaN];
+                dosetime = MetidaNCA.DoseTime(time = 0.0, dose = 100.0, tau = tau),
+                calcm = :luld, intpm = :calcm, prtext = :err,
+                partials = [(0.0, tau)], warn = false).result
+            @test rr[:AUCtau] ≈ rr[Symbol("AUC_0.0_$(tau)")] rtol = 1e-10
+        end
+
+        # Unitful profile; equality with pAUC, unchanged by a time shift.
+        for shift in (0.0, 24.0)
+            t = (collect([0.0, 1, 2, 4, 8, 10, 13]) .+ shift)u"hr"
+            c = [0.0, 12, 10, 8, 4, 2, NaN]u"mg/L"
+            r = MetidaNCA.nca(t, c;
+                dosetime = MetidaNCA.DoseTime(time = shift * u"hr", dose = 100.0u"mg", tau = 12.0u"hr"),
+                calcm = :luld, intpm = :calcm, prtext = :err,
+                partials = [(shift * u"hr", (shift + 12.0) * u"hr")], warn = false).result
+            @test r[:AUCtau] ≈ r[Symbol("AUC_$(shift) hr_$(shift + 12.0) hr")] rtol = 1e-10
+        end
     end
 end
