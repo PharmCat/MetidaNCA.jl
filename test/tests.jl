@@ -1649,6 +1649,24 @@ end
     @test_throws ArgumentError p(0, NaN; prtext = :last)
 end
 
+@testset "  Result options record resolved settings                     " begin
+    y = [0.0, 10, 8, 4, 2]
+    t = collect(0.0:4.0)
+    subj = MetidaNCA.pkimport(t, y)
+    MetidaNCA.setdosetime!(subj, [MetidaNCA.DoseTime(time = 0.0, dose = 10.0),
+                                  MetidaNCA.DoseTime(time = 0.0, dose = 20.0)])
+    r1 = MetidaNCA.nca!(subj; usedose = 1, warn = false)
+    @test r1.options[:usedose] == 1
+    r0 = MetidaNCA.nca!(subj; warn = false)
+    @test r0.options[:usedose] == length(MetidaNCA.getdosetime(subj))
+
+    partials = [(0.0, 2.0)]
+    rp = MetidaNCA.nca(t, y; partials = partials, warn = false)
+    @test rp.options[:partials] == [(0.0, 2.0)]
+    partials[1] = (0.0, 3.0)
+    @test rp.options[:partials] == [(0.0, 2.0)]
+end
+
 @testset "  Partial AUC extrapolation policies                       " begin
     time = collect(0.0:7.0)
     conc = [NaN, 10.0, NaN, 8.0, 4.0, 2.0, NaN, NaN]
