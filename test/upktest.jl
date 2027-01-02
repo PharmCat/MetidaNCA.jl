@@ -282,3 +282,25 @@ end
         dosetime = MetidaNCA.DoseTime(time = 0.0))
     @test MetidaNCA.getdosetime(unitful_subject).time == 0.0u"hr"
 end
+
+@testset "UPK excretion-rate time-shift invariance" begin
+    for d in (0.0, 4.4, 12.0, 24.0)
+        t = collect(1.0:5.0) .+ d
+        s = MetidaNCA.upkimport(t, t .+ 1.0, [8.0, 4.0, 2.0, 1.0, 0.5], ones(5);
+            dosetime = MetidaNCA.DoseTime(time = d, dose = 100.0), warn = false)
+        r = MetidaNCA.nca!(s; calcm = :lint, warn = false).result
+        @test r[:AR] == 15.5
+        @test r[:AUCall] ≈ 17.25 rtol = 1e-10
+        @test r[:AUClast] ≈ 17.25 rtol = 1e-10
+    end
+end
+
+@testset "UPK result options record resolved usedose" begin
+    s = MetidaNCA.upkimport([0.0, 1, 2], [1.0, 2, 3], [10.0, 5, 2], [100.0, 100, 50])
+    MetidaNCA.setdosetime!(s, [MetidaNCA.DoseTime(time = 0.0, dose = 100.0),
+                               MetidaNCA.DoseTime(time = 1.0, dose = 200.0)])
+    r1 = MetidaNCA.nca!(s; usedose = 1, warn = false)
+    @test r1.options[:usedose] == 1
+    r0 = MetidaNCA.nca!(s; warn = false)
+    @test r0.options[:usedose] == length(MetidaNCA.getdosetime(s))
+end

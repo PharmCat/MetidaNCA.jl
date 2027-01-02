@@ -788,7 +788,7 @@ Non-compartmental (NCA) analysis of a single PK subject.
 | `replace_blq` | replace BLQ (NaN and values below `lloq`) with `btmax`/`atmax` |
 | `btmax` | BLQ replacement value before and at Tmax |
 | `atmax` | BLQ replacement value after Tmax |
-| `drop_missing` | remove missing observations from the working list |
+| `drop_missing` | in `applylimitrule!` preprocessing, remove missing observations; a direct `nca!` always drops missing from its working list |
 
 ### Partial AUC extrapolation (`prtext`)
 
@@ -924,13 +924,15 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
     if intpm == :calcm intpm = calcm end
 
     # options — словарь фактических настроек для воспроизводимости.
-    options =  Dict(:obsname => obs, :type => :bps, :adm => adm, :calcm => calcm, :intpm => intpm, :partials => partials, :prtext => prtext, :blqextr => blqextr, :limitrule => limitrule, :negative => negative, :verbose => verbose, :warn => warn, :modify! => modify!)
+    options =  Dict(:obsname => obs, :type => :bps, :adm => adm, :calcm => calcm, :intpm => intpm, :partials => deepcopy(partials), :prtext => prtext, :blqextr => blqextr, :limitrule => limitrule, :negative => negative, :verbose => verbose, :warn => warn, :modify! => modify!)
 
     if usedose == 0
         usedose = length(data.dosetime)
     else
         if usedose < 0 || usedose > length(data.dosetime) error("Wrong 'usedose' value.") end
     end
+    # options[:usedose] — фактически разрешённый индекс дозы (0 → последняя).
+    options[:usedose] = usedose
 
     # used_dosetime_tau/time/dose — параметры выбранной дозы.
     used_dosetime_tau  = data.dosetime[usedose].tau
@@ -1579,6 +1581,14 @@ Non-compartmental (NCA) analysis of pharmacokinetic urine data.
 * `io` - output stream (`stdout` by default);
 * `modify!` - function to modify the output result object (`identity` by default).
 
+!!! note
+    `usedose` sets the start of the calculation and the denominator of `Prec`,
+    but it does **not** truncate the horizon at the next dose: collection
+    intervals are considered from the selected dose to the end of the data.
+    For a multi-dose study, the treatment of intervals crossing the next dose
+    boundary must be defined in the SAP; automatic proportional splitting is not
+    performed.
+
 Results (excretion rates are calculated at the mid-point of each collection interval):
 
 * AR - amount recovered (total excreted amount, concentration × volume);
@@ -1632,6 +1642,8 @@ function nca!(data::UPKSubject{Tuple{S, E}, O, VOL, V}, obs::Symbol = NCARESOBS;
     else
         if usedose < 0 || usedose > length(data.dosetime) error("Wrong 'usedose' value.") end
     end
+    # options[:usedose] — фактически разрешённый индекс дозы (0 → последняя).
+    options[:usedose] = usedose
 
     used_dosetime_tau  = data.dosetime[usedose].tau
     used_dosetime_time = data.dosetime[usedose].time
@@ -1708,7 +1720,7 @@ function nca!(data::UPKSubject{Tuple{S, E}, O, VOL, V}, obs::Symbol = NCARESOBS;
     result[:Vol]  = sum(vol)
 
     if time[1][1] > used_dosetime_time
-        pushfirst!(mtime, zero(first(mtime)))
+        pushfirst!(mtime, used_dosetime_time)
     else
         pushfirst!(mtime, time[1][1])
     end
