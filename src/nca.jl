@@ -744,6 +744,70 @@ Non-compartmental (NCA) analysis of a single PK subject.
 * `modify!` - function to modify the output result object; called as
   `modify!(ncaresult)` if defined (`identity` by default).
 
+### Route of administration (`adm`)
+
+| Value | Behavior |
+|:---|:---|
+| `:ev` | extravascular administration (default) |
+| `:iv` | intravascular bolus |
+
+### AUC/AUMC calculation methods (`calcm`)
+
+| Value | Behavior |
+|:---|:---|
+| `:lint` | linear trapezoidal (default) |
+| `:luld` | linear up, log down |
+| `:luldt` | linear up, log down after Tmax |
+| `:logt` | log-trapezoidal after Tmax (not recommended) |
+
+### Interpolation methods (`intpm`)
+
+| Value | Behavior |
+|:---|:---|
+| `:calcm` | same as `calcm` (default) |
+| `:lint` | linear |
+| `:luld` | linear up, log down |
+| `:luldt` | linear up, log down after Tmax |
+| `:logt` | log-trapezoidal after Tmax |
+
+### Negative concentration policy (`negative`)
+
+| Value | Behavior |
+|:---|:---|
+| `:error` | raise `ArgumentError` (default) |
+| `:keep` | preserve negative values in the working data |
+| `:zero` | replace negative values with zero |
+| `:drop` | remove negative values and their times as missing observations |
+| `:warn` | preserve negative values and issue one warning per subject |
+
+### BLQ and missing policy (`limitrule`)
+
+| Field | Behavior |
+|:---|:---|
+| `lloq` | lower limit of quantification; numeric values strictly below `lloq` are BLQ |
+| `replace_blq` | replace BLQ (NaN and values below `lloq`) with `btmax`/`atmax` |
+| `btmax` | BLQ replacement value before and at Tmax |
+| `atmax` | BLQ replacement value after Tmax |
+| `drop_missing` | remove missing observations from the working list |
+
+### Partial AUC extrapolation (`prtext`)
+
+| Value | Behavior |
+|:---|:---|
+| `:err` | raise an error when the window end exceeds the last observation (default) |
+| `:nan` | return `NaN` for the affected partial AUC |
+| `:last` | truncate integration at the last observation |
+| `:extr` | extrapolate with the elimination slope according to `blqextr` |
+| `:pred` | integrate the terminal exponential model analytically from `Clast_pred` |
+
+### Terminal BLQ handling (`blqextr`)
+
+| Value | Behavior |
+|:---|:---|
+| `:ignore` | ignore the tail after `Tlast` and extrapolate from actual `Clast` (default) |
+| `:zero` | integrate observations through `Tzero` using their replacement value, then zero tail beyond `Tzero` |
+| `:keep` | retain terminal BLQ working concentrations and extrapolate from the last observation |
+
 Results:
 
 * Cmax
@@ -840,19 +904,26 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
     checkncasettings(adm, calcm, intpm, prtext)
     blqextr in (:ignore, :zero, :keep) || throw(ArgumentError("Unsupported terminal BLQ extrapolation policy: $blqextr"))
 
+    # O — тип концентрации (элемент выбранного канала наблюдений).
     O = eltype(getobs(data, obs))
 
+    # zeroauc — нуль площади (время × концентрация).
     zeroauc  = zero(T)*zero(O)
+    # zeroaumc — нуль первого момента (время² × концентрация).
     zeroaumc = zero(T)^2*zero(O)
 
+    # kelrange — копия диапазона элиминации субъекта.
     kelrange = deepcopy(data.kelrange)
 
+    # ptype — продвигаемый вещественный тип для словаря результата.
     ptype  = promote_type(Float64, T, O)
 
+    # result — словарь вычисленных параметров.
     result   = Dict{Symbol, ptype}()
 
     if intpm == :calcm intpm = calcm end
 
+    # options — словарь фактических настроек для воспроизводимости.
     options =  Dict(:obsname => obs, :type => :bps, :adm => adm, :calcm => calcm, :intpm => intpm, :partials => partials, :prtext => prtext, :blqextr => blqextr, :limitrule => limitrule, :negative => negative, :verbose => verbose, :warn => warn, :modify! => modify!)
 
     if usedose == 0
@@ -861,10 +932,12 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
         if usedose < 0 || usedose > length(data.dosetime) error("Wrong 'usedose' value.") end
     end
 
+    # used_dosetime_tau/time/dose — параметры выбранной дозы.
     used_dosetime_tau  = data.dosetime[usedose].tau
     used_dosetime_time = data.dosetime[usedose].time
     used_dosetime_dose = data.dosetime[usedose].dose
     
+    # lasttime — время следующей дозы (или последнего наблюдения) — горизонт фильтра.
     if usedose < length(data.dosetime)
         lasttime = data.dosetime[usedose + 1].time
     else
@@ -891,7 +964,11 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
 ################################################################################
     # STEP 1 FILTER ALL BEFORE DOSETIME AND AFTER LAST TIME
     checkpkinput(gettime(data), getobs(data, obs))
+    # obs_negative — наблюдения после политики отрицательных значений;
+    # negativekeep — маска сохранения (для negative=:drop);
+    # negmask — маска исходно отрицательных индексов (не переклассифицировать как BLQ).
     obs_negative, negativekeep, negmask = applynegativepolicy(gettime(data), getobs(data, obs), negative; warn = warn)
+    # time_negative — время после применения negativekeep.
     time_negative = gettime(data)[negativekeep]
     obs_negative = obs_negative[negativekeep]
     negmask = negmask[negativekeep]
@@ -901,19 +978,24 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
     end
     # 1.1 
     # Удаляем missing, Inf,  -Inf
+    # time_cp — рабочее время (после фильтра; далее сдвинуто относительно дозы);
+    # obs_cp — рабочие концентрации; inds — индексы, пережившие step_1_filterpksubj.
     time_cp, obs_cp, inds = step_1_filterpksubj(time_negative, obs_negative, used_dosetime_time, lasttime, false)
     negmask = negmask[inds]
     
 ################################################################################
     # STEP 2 - CMAX TMAX FOR TAU RANGE Clast Tlast;
     # 2.1 tmaxn (предварительно)
+    # taulastp — индекс последнего наблюдения в окне tau.
     if  used_dosetime_tau > zero(typeof(used_dosetime_tau))
         taulastp = gettaulastp(time_cp, used_dosetime_time, used_dosetime_tau)
     else
         taulastp = length(obs_cp)
     end
+    # tmaxn — индекс Cmax (первый максимум).
     tmaxn = gettmaxn(time_cp, obs_cp, taulastp)
     # 2.2 apply BLQ policy
+    # einds — индексы BLQ-наблюдений.
     einds = Int[] # Индексы BLQ
     for i = 1:length(obs_cp)
         negmask[i] && continue
@@ -929,10 +1011,13 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
         end
     end
     # 2.3 remove NaN
+    # naninds — индексы оставшихся NaN после замены BLQ.
     naninds = findall(isnan, obs_cp)
     if length(naninds) > 0
+        # keep — временная булева маска для удаления NaN.
         keep = trues(length(obs_cp))
         keep[naninds] .= false
+        # newinds — пересчёт индексов после удаления NaN.
         newinds = cumsum(keep)
         einds = [newinds[i] for i in einds if keep[i]]
         deleteat!(time_cp, naninds)
@@ -950,8 +1035,12 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
         result[:Cmax], result[:Tmax], tmaxn, result[:Ctaumin] = ctmax(time_cp, obs_cp, taulastp)
     else
         taulastp = length(obs_cp)
+        # _cmin — неиспользуемое значение Cmin, когда tau не задан.
         result[:Cmax], result[:Tmax], tmaxn, _cmin = ctmax(time_cp, obs_cp, taulastp)
     end
+    # tauexact — совпадает ли наблюдение точно с (доза + tau) в абсолютной шкале.
+    tauexact = used_dosetime_tau > zero(typeof(used_dosetime_tau)) &&
+               time_cp[taulastp] == used_dosetime_time + used_dosetime_tau
     result[:Obsnum] = length(obs_cp)
 
     # Если одно наблюдение
@@ -984,6 +1073,10 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
     end
 
 
+    # keldata — набор кандидатов терминальной элиминации;
+    # excltime — времена исключений элиминации;
+    # tlastn — индекс Tlast (последняя положительная количественно определяемая);
+    # tlast — время Tlast (абсолютная шкала).
     keldata, excltime, tlastn, tlast = step_3_elim!(result, adm, einds, tmaxn, time_cp, obs_cp, KelData(T[], T[], Float64[], Float64[], Float64[], Float64[], Int[]), kelrange)
     # C last and T last are defined only for a quantifiable positive observation
     if tlastn > 0
@@ -1001,6 +1094,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
     # STEP 5
     # Dose concentration
     # Dosetime is first point
+    # cdoseins — 0/1: была ли вставлена точка времени дозирования.
     cdoseins = zero(Int)
     if  iszero(first(time_cp))
         result[:Cdose] = first(obs_cp)
@@ -1033,6 +1127,8 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
 ################################################################################
     # STEP 6
     # Areas
+    # aucpartl — AUC по сегментам; aumcpartl — AUMC по сегментам;
+    # auclast — AUClast; aumclast — AUMClast; aucall — AUCall.
     aucpartl, aumcpartl, auclast, aumclast, aucall = step_6_areas(time_cp, obs_cp, calcm, tmaxn, tlastn)
     if tlastn > 0
         result[:AUClast]  = auclast
@@ -1057,6 +1153,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
     #-----------------------------------------------------------------------
     # Tlag only for extravascular
     if adm == :ev
+        # tlagn — индекс первого ненулевого наблюдения (для определения Tlag).
         tlagn = findfirst(!iszero, obs_cp)
         # Time of the last point below the limit of quantification before the
         # first measurable observation. A measurable first point gives zero.
@@ -1071,6 +1168,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
 
     if  length(keldata) > 0
         #data.keldata             = keldata
+        # rsqn — индекс лучшего интервала элиминации.
         rsqn                     = bestkelint(keldata)
         if keldata.a[rsqn] < zero(eltype(keldata.a))
             result[:ARsq]            = keldata.ar[rsqn]
@@ -1111,12 +1209,17 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
     elseif tlastn > 0
         result[:Kel] = NaN / oneunit(T)
     end
+    # haskel — вычислен ли Kel успешно.
     haskel = haskey(result, :Kel) && !isnan(result[:Kel])
     # Steady-state parameters
-    if used_dosetime_tau > zero(used_dosetime_tau) && (used_dosetime_tau <= time_cp[end] || haskel)
+    if used_dosetime_tau > zero(used_dosetime_tau) && (tauexact || used_dosetime_tau <= time_cp[end] || haskel)
+        # eaucpartl / eaumcpartl — частичные вклады AUC/AUMC для границы tau.
         eaucpartl  = zeroauc
         eaumcpartl = zeroaumc
-        if time_cp[taulastp] < used_dosetime_tau < time_cp[end]
+        if tauexact
+            result[:Ctau] = obs_cp[taulastp]
+        elseif time_cp[taulastp] < used_dosetime_tau < time_cp[end]
+            # o₁, o₂ — концентрации исходного сегмента для интерполяции/линейного fallback.
             o₁ = obs_cp[taulastp]; o₂ = obs_cp[taulastp + 1]
             result[:Ctau] = interpolate(time_cp[taulastp], time_cp[taulastp + 1], used_dosetime_tau, o₁, o₂, intpm, true)
             if intpm == calcm && (o₁ <= zero(o₁) || o₂ <= zero(o₂))
@@ -1136,6 +1239,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
             result[:Ctau] = obs_cp[taulastp]
         end
 
+        # auctau — накопитель AUCtau; aumctau — накопитель AUMCtau.
         auctau   = eaucpartl
         aumctau  = eaumcpartl
         @inbounds for i = 1:taulastp-1
@@ -1146,10 +1250,10 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
         result[:AUMCtau]  = aumctau
 
         result[:Cavg]     = result[:AUCtau]/used_dosetime_tau
-        if result[:Ctaumin] != 0
+        if !iszero(result[:Ctaumin])
             result[:Swing]    = (result[:Cmax] - result[:Ctaumin])/result[:Ctaumin]
         end
-        if haskey(result, :Ctau) && result[:Ctau] != 0
+        if haskey(result, :Ctau) && !iszero(result[:Ctau])
             result[:Swingtau] = (result[:Cmax] - result[:Ctau])/result[:Ctau]
         end
         if !iszero(result[:Cavg])
@@ -1183,23 +1287,31 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
     end
     #partials
     if !isnothing(partials)
+        # ptmax — Tmax относительно времени дозы.
         ptmax = result[:Tmax] - used_dosetime_time
+        # terminalblq — есть ли терминальный BLQ-хвост, заканчивающийся последним наблюдением.
         terminalblq = !isempty(einds) && last(einds) == length(obs_cp)
+        # firstblqn — индекс первого терминального BLQ.
         firstblqn = 0
         if terminalblq
+            # blqn — счётчик обратного прохода терминального BLQ-хвоста.
             blqn = length(einds)
             while blqn > 1 && einds[blqn - 1] == einds[blqn] - 1
                 blqn -= 1
             end
             firstblqn = einds[blqn]
         end
+        # observedpart — вложенная функция наблюдаемой частичной AUC.
         function observedpart(stime, etime)
             etime <= stime && return zeroauc
+            # firstp / lastp — индексы сегментов, окружающих окно.
             firstp = findfirst(x -> x >= stime, time_cp)
             lastp  = findlast(x -> x <= etime, time_cp)
             if firstp == lastp + 1
+                # aftertmax — сегмент после Tmax.
                 aftertmax = time_cp[lastp] >= ptmax
                 o₁ = obs_cp[lastp]; o₂ = obs_cp[firstp]
+                # cstart / cend — интерполированные граничные концентрации.
                 cstart = interpolate(time_cp[lastp], time_cp[firstp], stime, o₁, o₂, intpm, aftertmax)
                 cend   = interpolate(time_cp[lastp], time_cp[firstp], etime, o₁, o₂, intpm, aftertmax)
                 if intpm == calcm && (o₁ <= zero(o₁) || o₂ <= zero(o₂))
@@ -1207,10 +1319,12 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
                 end
                 return aucpart(stime, etime, cstart, cend, calcm, aftertmax)
             end
+            # firstpart / lastpart — левая/правая частичные трапеции.
             firstpart = zeroauc
             lastpart  = zeroauc
             if stime < time_cp[firstp]
                 o₁ = obs_cp[firstp - 1]; o₂ = obs_cp[firstp]
+                # firstpartc — интерполированная граничная концентрация для левой части.
                 firstpartc = interpolate(time_cp[firstp - 1], time_cp[firstp], stime, o₁, o₂, intpm, stime > ptmax)
                 if intpm == calcm && (o₁ <= zero(o₁) || o₂ <= zero(o₂))
                     firstpart += linauc(stime, time_cp[firstp], firstpartc, o₂)
@@ -1220,6 +1334,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
             end
             if etime > time_cp[lastp]
                 o₁ = obs_cp[lastp]; o₂ = obs_cp[lastp + 1]
+                # lastpartc — интерполированная граничная концентрация для правой части.
                 lastpartc = interpolate(time_cp[lastp], time_cp[lastp + 1], etime, o₁, o₂, intpm, time_cp[lastp] >= ptmax)
                 if intpm == calcm && (o₁ <= zero(o₁) || o₂ <= zero(o₂))
                     lastpart += linauc(time_cp[lastp], etime, o₁, lastpartc)
@@ -1227,6 +1342,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
                     lastpart += aucpart(time_cp[lastp], etime, o₁, lastpartc, calcm, time_cp[lastp] >= ptmax)
                 end
             end
+            # aucpartial — накопитель полных средних сегментов.
             aucpartial = zeroauc
             if firstp != lastp
                 for i = firstp:lastp - 1
@@ -1235,8 +1351,10 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
             end
             aucpartial + firstpart + lastpart
         end
+        # predictconc — вложенная функция прогноза концентрации по регрессии.
         predictconc(time) = exp(result[:LZint] + result[:LZ] / oneunit(T) * (time + used_dosetime_time)) * oneunit(O)
         for prt in partials
+            # stimeobs / etimeobs — абсолютные границы окна.
             stimeobs = prt[1]
             etimeobs = prt[2]
             if !isfinite(stimeobs) || !isfinite(etimeobs)
@@ -1245,7 +1363,9 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
             if stimeobs < used_dosetime_time error("Start time can't be less than dose time!") end
             if etimeobs < used_dosetime_time error("End time can't be less than dose time!") end
             if etimeobs <= stimeobs error("End time can't be less or equal start time!") end
+            # suffix — суффикс имени результата.
             suffix = "_"*string(stimeobs)*"_"*string(etimeobs)
+            # stime / etime — границы окна относительно времени дозы.
             stime = stimeobs - used_dosetime_time
             etime = etimeobs - used_dosetime_time
             if etime > last(time_cp) && prtext == :err error("End time can't be greater than last time point ($(last(time_cp)+used_dosetime_time))! Use keyword `prtext=:nan`, `prtext=:last`, `prtext=:extr` or `prtext=:pred`...") end
@@ -1259,16 +1379,20 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
             elseif prtext == :extr && blqextr == :zero && terminalblq
                 aucpartial = observedpart(stime, time_cp[firstblqn])
             else
+                # tailn — индекс начала наблюдаемого хвоста (tlastn или последнее наблюдение).
                 if prtext == :pred || (prtext == :extr && blqextr == :ignore && terminalblq)
                     tailn = tlastn
                 else
                     tailn = length(time_cp)
                 end
                 if tailn > 0
+                    # tailstart — время начала хвоста.
                     tailstart = time_cp[tailn]
                     aucpartial = observedpart(stime, tailstart)
                     if haskel
+                        # tstart — max(stime, tailstart).
                         tstart = max(stime, tailstart)
+                        # cstart — левая граничная концентрация хвоста.
                         if prtext == :extr && tstart == tailstart
                             cstart = obs_cp[tailn]
                         else
@@ -1277,6 +1401,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
                         if prtext == :pred
                             aucpartial += cstart / result[:Kel] * (-expm1(-result[:Kel] * (etime - tstart)))
                         else
+                            # cend — правая граничная концентрация хвоста.
                             cend = predictconc(etime)
                             aucpartial += aucpart(tstart, etime, cstart, cend, calcm, tstart > ptmax)
                         end
@@ -1296,6 +1421,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
 ################################################################################
     # Verbose output
     if verbose > 0
+        # aucpartlsum / aumcpartlsum — кумулятивные AUC/AUMC по сегментам.
         aucpartlsum  = similar(aucpartl)
         aumcpartlsum = similar(aumcpartl)
         @inbounds for i = 1:length(aucpartl)
@@ -1306,7 +1432,9 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
             time_cp .+= used_dosetime_time
         end
 
+        # hnames — заголовки таблицы.
         hnames = [:Time, :Concentrtion, :AUC, :AUC_cum, :AUMC, :AUMC_cum, :Info]
+        # mx — печатаемая таблица.
         mx = metida_table(time_cp, obs_cp, pushfirst!(aucpartl, zeroauc),  pushfirst!(aucpartlsum, zeroauc), pushfirst!(aumcpartl, zeroaumc),  pushfirst!(aumcpartlsum, zeroaumc), fill("", length(obs_cp));
         names = hnames)
         if cdoseins > 0
@@ -1361,6 +1489,7 @@ function nca!(data::PKSubject{T, OBS}, obs::Symbol = NCARESOBS;
     end
 ################################################################################
 
+    # ncares — итоговый объект NCAPKResult.
     ncares = NCAPKResult(data, options, obs, keldata, kelrange, result)
     modify!(ncares)
 
